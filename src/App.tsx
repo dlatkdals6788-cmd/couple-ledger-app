@@ -472,7 +472,7 @@ export default function App() {
       {/* 메인 콘텐츠 컬럼 */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* 모바일 상단 헤더 */}
-        <header className="md:hidden bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 pt-[calc(10px+env(safe-area-inset-top))] pb-2.5 flex items-center justify-between shrink-0 z-20">
+        <header className="md:hidden bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-2.5 flex items-center justify-between shrink-0 z-20">
           <h1 className="text-lg font-bold tracking-tight">{headerTitle}</h1>
           <div className="flex items-center gap-2">
             {isSheetsConnected && (
