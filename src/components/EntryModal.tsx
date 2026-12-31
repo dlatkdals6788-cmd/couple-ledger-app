@@ -260,7 +260,7 @@ export function EntryModal({
       {/* 100% 불투명 모달 컨테이너 */}
       <div className="w-full h-full md:h-auto md:max-h-[90vh] md:max-w-md bg-[#f2f2f7] dark:bg-[#141416] md:rounded-3xl md:border md:border-[#d1d1d6] dark:md:border-[#38383a] md:shadow-2xl flex flex-col overflow-hidden">
         {/* 상단 헤더 */}
-        <header className="bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#2c2c2e] px-4 py-3.5 flex items-center justify-between shrink-0">
+        <header className="bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#2c2c2e] px-4 pt-[calc(14px+env(safe-area-inset-top))] md:pt-3.5 pb-3.5 flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={onClose}
