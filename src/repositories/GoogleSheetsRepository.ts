@@ -1,0 +1,238 @@
+import { CODE_MASTER_SEED } from '../data/seed';
+import { createTransferPair } from '../domain/calculations';
+import { generateSortKey } from '../domain/sortKey';
+import type {
+  CodeMasterItem,
+  EntryDraft,
+  JournalEntry,
+  LedgerBackupPayload,
+  PcMonthlySettlementPlan,
+} from '../types/ledger';
+import type { LedgerRepository } from './LedgerRepository';
+
+export interface GoogleSheetsConfig {
+  /** Apps Script 웹앱 배포 URL (사용자 설정에서만 주입, 코드 하드코딩 금지) */
+  webAppUrl: string;
+  /** Apps Script LEDGER_PIN (사용자 입력, 코드 하드코딩 금지) */
+  pin?: string;
+}
+
+interface BootstrapResponse {
+  ok: boolean;
+  error?: string;
+  codeMaster?: CodeMasterItem[];
+  entries?: JournalEntry[];
+  pcMonthlyPlans?: PcMonthlySettlementPlan[];
+}
+
+interface MutateResponse {
+  ok: boolean;
+  error?: string;
+  entries?: JournalEntry[];
+}
+
+function makeUniqueId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * 4단계 구현체: Google Apps Script 웹앱을 통해 Google Sheets '사본'과 연동하는 Repository 어댑터
+ * - 별도 지시 및 사본 시트 URL 설정 전까지는 실행하지 않습니다.
+ */
+export class GoogleSheetsRepository implements LedgerRepository {
+  private readonly config: GoogleSheetsConfig;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(config: GoogleSheetsConfig, fetchImpl: typeof fetch = fetch) {
+    if (!config.webAppUrl.trim()) {
+      throw new Error('Google Apps Script 웹앱 URL이 설정되지 않았습니다.');
+    }
+    this.config = config;
+    this.fetchImpl = fetchImpl;
+  }
+
+  private async fetchBootstrap(): Promise<BootstrapResponse> {
+    const url = new URL(this.config.webAppUrl);
+    url.searchParams.set('action', 'bootstrap');
+    if (this.config.pin) {
+      url.searchParams.set('pin', this.config.pin);
+    }
+
+    const res = await this.fetchImpl(url.toString(), { method: 'GET' });
+    if (!res.ok) {
+      throw new Error(`시트 조회 실패 (HTTP ${res.status})`);
+    }
+    const data = (await res.json()) as BootstrapResponse;
+    if (!data.ok) {
+      throw new Error(data.error || '시트 조회 중 오류가 발생했습니다.');
+    }
+    return data;
+  }
+
+  private async postMutate(body: Record<string, unknown>): Promise<JournalEntry[]> {
+    const res = await this.fetchImpl(this.config.webAppUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...body, pin: this.config.pin ?? '' }),
+    });
+    if (!res.ok) {
+      throw new Error(`시트 저장 실패 (HTTP ${res.status})`);
+    }
+    const data = (await res.json()) as MutateResponse;
+    if (!data.ok || !Array.isArray(data.entries)) {
+      throw new Error(data.error || '시트 반영 중 오류가 발생했습니다.');
+    }
+    return data.entries;
+  }
+
+  /**
+   * Apps Script 호출 횟수를 줄이기 위해 코드마스터·원장·PC 월정산을 1회 요청으로 동시 조회합니다.
+   */
+  async loadAllSnapshot(): Promise<{
+    codeMaster: readonly CodeMasterItem[];
+    entries: JournalEntry[];
+    pcMonthlyPlans: PcMonthlySettlementPlan[];
+  }> {
+    const data = await this.fetchBootstrap();
+    return {
+      codeMaster:
+        data.codeMaster && data.codeMaster.length > 0 ? data.codeMaster : CODE_MASTER_SEED,
+      entries: data.entries ?? [],
+      pcMonthlyPlans: data.pcMonthlyPlans ?? [],
+    };
+  }
+
+  async getCodeMaster(): Promise<readonly CodeMasterItem[]> {
+    const data = await this.fetchBootstrap();
+    return data.codeMaster && data.codeMaster.length > 0 ? data.codeMaster : CODE_MASTER_SEED;
+  }
+
+  async getEntries(): Promise<JournalEntry[]> {
+    const data = await this.fetchBootstrap();
+    return data.entries ?? [];
+  }
+
+  async addEntry(draft: EntryDraft): Promise<JournalEntry> {
+    if (draft.mode === 'transfer') {
+      throw new Error('이체는 addTransferPair 메서드를 사용해야 합니다.');
+    }
+    if (draft.amount <= 0) {
+      throw new Error('금액은 0원보다 커야 합니다.');
+    }
+    const cleanDesc = draft.desc.trim();
+    if (!cleanDesc) {
+      throw new Error('내용을 입력해 주세요.');
+    }
+
+    const created: JournalEntry = {
+      id: makeUniqueId('gs'),
+      year: draft.year,
+      month: draft.month,
+      day: draft.day,
+      code: draft.code,
+      deposit: draft.mode === 'deposit' ? draft.amount : 0,
+      withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
+      desc: cleanDesc,
+      memo: draft.memo.trim(),
+      sortKey: generateSortKey(draft.month, draft.day, draft.code),
+      transferGroupId: '',
+    };
+
+    await this.postMutate({ action: 'addEntries', entries: [created] });
+    return created;
+  }
+
+  async addTransferPair(draft: EntryDraft): Promise<[JournalEntry, JournalEntry]> {
+    const pair = createTransferPair(draft, makeUniqueId('tr'), makeUniqueId('grp'));
+    await this.postMutate({ action: 'addEntries', entries: pair });
+    return pair;
+  }
+
+  async updateEntry(entryId: string, draft: EntryDraft): Promise<JournalEntry[]> {
+    const updated: JournalEntry = {
+      id: entryId,
+      year: draft.year,
+      month: draft.month,
+      day: draft.day,
+      code: draft.code,
+      deposit: draft.mode === 'deposit' ? draft.amount : 0,
+      withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
+      desc: draft.desc.trim(),
+      memo: draft.memo.trim(),
+      sortKey: generateSortKey(draft.month, draft.day, draft.code),
+      transferGroupId: '',
+    };
+    return this.postMutate({
+      action: 'updateByGroupOrId',
+      entryId,
+      entries: [updated],
+    });
+  }
+
+  async updateTransferPair(transferGroupId: string, draft: EntryDraft): Promise<JournalEntry[]> {
+    if (draft.mode !== 'transfer') {
+      const single: JournalEntry = {
+        id: makeUniqueId('gs'),
+        year: draft.year,
+        month: draft.month,
+        day: draft.day,
+        code: draft.code,
+        deposit: draft.mode === 'deposit' ? draft.amount : 0,
+        withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
+        desc: draft.desc.trim(),
+        memo: draft.memo.trim(),
+        sortKey: generateSortKey(draft.month, draft.day, draft.code),
+        transferGroupId: '',
+      };
+      return this.postMutate({
+        action: 'updateByGroupOrId',
+        transferGroupId,
+        entries: [single],
+      });
+    }
+
+    const pair = createTransferPair(draft, makeUniqueId('tr'), transferGroupId);
+    return this.postMutate({
+      action: 'updateByGroupOrId',
+      transferGroupId,
+      entries: pair,
+    });
+  }
+
+  async deleteEntry(entryId: string): Promise<JournalEntry[]> {
+    const entries = await this.getEntries();
+    const target = entries.find((e) => e.id === entryId);
+    return this.postMutate({
+      action: 'deleteByGroupOrId',
+      entryId,
+      transferGroupId: target?.transferGroupId || '',
+    });
+  }
+
+  async getPcMonthlyPlans(): Promise<PcMonthlySettlementPlan[]> {
+    const data = await this.fetchBootstrap();
+    return data.pcMonthlyPlans ?? [];
+  }
+
+  async exportBackup(): Promise<LedgerBackupPayload> {
+    const data = await this.fetchBootstrap();
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      entries: data.entries ?? [],
+      pcMonthlyPlans: data.pcMonthlyPlans ?? [],
+    };
+  }
+
+  async importBackup(_payload: LedgerBackupPayload): Promise<void> {
+    throw new Error('Google 시트 모드에서는 안전을 위해 전체 덮어쓰기 복원을 지원하지 않습니다.');
+  }
+
+  async appendImportedEntries(entries: JournalEntry[]): Promise<JournalEntry[]> {
+    return this.postMutate({ action: 'addEntries', entries });
+  }
+
+  async resetToSeed(): Promise<void> {
+    throw new Error('Google 시트 모드에서는 더미 데이터 초기화를 실행할 수 없습니다.');
+  }
+}

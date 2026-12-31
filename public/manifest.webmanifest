@@ -1,0 +1,9 @@
+{
+  "name": "우리집 가계부",
+  "short_name": "가계부",
+  "description": "부부 공동 현금주의 가계부 웹앱",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f2f2f7",
+  "theme_color": "#007aff"
+}

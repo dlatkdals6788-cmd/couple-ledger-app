@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CODE_MASTER_SEED,
+  createSeedEntries,
+  createSeedPcMonthlyPlans,
+} from '../../data/seed';
+import {
+  calculateAccountBalanceUpTo,
+  calculateAccountMonthlySummary,
+  calculateAccountYearlySummary,
+  calculateMonthlyDailySummaries,
+  calculateMonthlyExternalFlow,
+  calculatePcPlanTotals,
+  calculateStatsAggregation,
+  createTransferPair,
+  evalCalcExpression,
+  getAccountEntriesWithRunningBalance,
+} from '../calculations';
+import { generateSortKey } from '../sortKey';
+
+describe('가계부 순수 계산 로직 검산', () => {
+  it('정렬기준(sortKey)은 월(2자리)+일(2자리)+유형코드를 조합한다', () => {
+    expect(generateSortKey(1, 5, 'A')).toBe('0105A');
+    expect(generateSortKey(12, 25, 'F')).toBe('1225F');
+  });
+
+  it('내부 이체는 같은 transferGroupId를 가진 출금/입금 2건을 생성하며 순자산 합계 변동은 0원이다', () => {
+    const [outRow, inRow] = createTransferPair(
+      {
+        year: 2027,
+        month: 1,
+        day: 6,
+        fromCode: 'A',
+        toCode: 'B',
+        amount: 200000,
+        desc: '여행통장 월 이체',
+        memo: '',
+      },
+      'tr-1',
+      'grp-1',
+    );
+
+    expect(outRow.code).toBe('A');
+    expect(outRow.withdraw).toBe(200000);
+    expect(outRow.deposit).toBe(0);
+    expect(outRow.sortKey).toBe('0106A');
+
+    expect(inRow.code).toBe('B');
+    expect(inRow.deposit).toBe(200000);
+    expect(inRow.withdraw).toBe(0);
+    expect(inRow.sortKey).toBe('0106B');
+
+    expect(outRow.transferGroupId).toBe(inRow.transferGroupId);
+  });
+
+  it('같은 통장으로 이체하거나 0원 이하 금액이면 에러를 발생시킨다', () => {
+    expect(() =>
+      createTransferPair(
+        {
+          year: 2027,
+          month: 1,
+          day: 6,
+          fromCode: 'A',
+          toCode: 'A',
+          amount: 10000,
+          desc: '동일 통장',
+          memo: '',
+        },
+        'tr-err',
+        'grp-err',
+      ),
+    ).toThrow();
+  });
+
+  it('당월 외부 입출금 합계는 내부 이체를 이중 집계에서 제외한다', () => {
+    const entries = createSeedEntries();
+    // 2027-01 외부 입금: 2,500,000 + 12,000 = 2,512,000
+    // 2027-01 외부 출금: 35,000 + 45,000 + 15,000 + 80,000 + 32,000 = 207,000
+    const flow = calculateMonthlyExternalFlow(entries, 2027, 1);
+    expect(flow.inSum).toBe(2512000);
+    expect(flow.outSum).toBe(207000);
+    expect(flow.net).toBe(2305000);
+
+    const daily = calculateMonthlyDailySummaries(entries, 2027, 1);
+    expect(daily[5].extIn).toBe(2500000);
+    expect(daily[5].extOut).toBe(35000);
+    expect(daily[6].hasTransfer).toBe(true);
+    expect(daily[6].extIn).toBe(0);
+  });
+
+  it('통장별 누적잔액과 월별·연별 요약 잔액이 100% 일치한다', () => {
+    const entries = createSeedEntries();
+    // 저금통장(A): 2026-12(+2,000,000) + 2027-01(+2,500,000 -200,000 -400,000 -300,000 -500,000 +12,000) = 3,112,000
+    const runningA = getAccountEntriesWithRunningBalance(entries, 'A');
+    const janLastA = runningA.filter((e) => e.year === 2027 && e.month === 1).at(-1);
+    expect(janLastA?.runningBalance).toBe(3112000);
+    expect(calculateAccountBalanceUpTo(entries, 'A', 2027, 1)).toBe(3112000);
+
+    const monthlyA = calculateAccountMonthlySummary(entries, 'A', 2027);
+    expect(monthlyA[0].endingBalance).toBe(3112000);
+
+    const yearlyD = calculateAccountYearlySummary(entries, 'D', [2025, 2026, 2027]);
+    // 비상금(D): 2025(+1,000,000) -> 2026(+9,000,000 => 10,000,000) -> 2027(변동 0 => 10,000,000)
+    expect(yearlyD.map((r) => r.endingBalance)).toEqual([1000000, 10000000, 10000000]);
+  });
+
+  it('B19~Q32 집계표 합계와 B3~N16 PC 정산 합계를 정확히 계산한다', () => {
+    const entries = createSeedEntries();
+    const stats = calculateStatsAggregation(entries, CODE_MASTER_SEED, 2027, 1);
+    const byCode = Object.fromEntries(stats.map((s) => [s.account.code, s.endingBalance]));
+    expect(byCode).toEqual({
+      A: 3112000,
+      B: 420000,
+      C: 173000,
+      D: 10000000,
+      E: 400000,
+      F: 500000,
+    });
+
+    const plan = createSeedPcMonthlyPlans()[0];
+    const totals = calculatePcPlanTotals(plan);
+    expect(totals.sangminRemaining).toBe(1300000);
+    expect(totals.eunjiRemaining).toBe(1200000);
+    expect(totals.combinedRemaining).toBe(2500000);
+  });
+
+  it('금액 계산기 키패드 사칙연산 평가기가 연산자 우선순위를 지켜 계산한다', () => {
+    expect(evalCalcExpression('10000+25000')).toBe(35000);
+    expect(evalCalcExpression('50000-12000')).toBe(38000);
+    expect(evalCalcExpression('10000+2000×3')).toBe(16000);
+    expect(evalCalcExpression('90000÷3')).toBe(30000);
+    expect(evalCalcExpression('')).toBe(0);
+  });
+});

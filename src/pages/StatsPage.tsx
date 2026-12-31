@@ -1,0 +1,268 @@
+import { useState } from 'react';
+import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import {
+  calculatePcPlanTotals,
+  calculateStatsAggregation,
+} from '../domain/calculations';
+import type {
+  CodeMasterItem,
+  JournalEntry,
+  PcMonthlySettlementPlan,
+} from '../types/ledger';
+import { formatKrw, formatNumber } from '../utils/format';
+
+interface StatsPageProps {
+  year: number;
+  month: number;
+  codeMaster: readonly CodeMasterItem[];
+  entries: readonly JournalEntry[];
+  pcPlans: readonly PcMonthlySettlementPlan[];
+  onPrevMonth: () => void;
+  onNextMonth: () => void;
+}
+
+type StatsTab = 'agg' | 'plan';
+
+/**
+ * ③ 통계: 집계표(B19~Q32 원장 실시간 집계) + 월 정산(B3~N16 PC 시트 읽기 전용 조회)
+ */
+export function StatsPage({
+  year,
+  month,
+  codeMaster,
+  entries,
+  pcPlans,
+  onPrevMonth,
+  onNextMonth,
+}: StatsPageProps) {
+  const [tab, setTab] = useState<StatsTab>('agg');
+
+  const aggRows = calculateStatsAggregation(entries, codeMaster, year, month);
+  const totalIn = aggRows.reduce((s, r) => s + r.inSum, 0);
+  const totalOut = aggRows.reduce((s, r) => s + r.outSum, 0);
+  const totalBalance = aggRows.reduce((s, r) => s + r.endingBalance, 0);
+  const maxBalance = Math.max(...aggRows.map((r) => Math.max(0, r.endingBalance)), 1);
+
+  const matchedPlan = pcPlans.find((p) => p.year === year && p.month === month);
+
+  return (
+    <div className="flex flex-col">
+      {/* 연월 이동 바 */}
+      <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2.5 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between">
+        <button
+          type="button"
+          aria-label="이전 달"
+          onClick={onPrevMonth}
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <span className="text-base font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
+          {year}년 {month}월
+        </span>
+        <button
+          type="button"
+          aria-label="다음 달"
+          onClick={onNextMonth}
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* 집계표 | 월 정산 세그먼트 */}
+      <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e]">
+        <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setTab('agg')}
+            className={`py-1.5 rounded-[10px] cursor-pointer transition ${
+              tab === 'agg'
+                ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                : 'text-[#636366] dark:text-[#98989d]'
+            }`}
+          >
+            집계표 (B19~Q32)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('plan')}
+            className={`py-1.5 rounded-[10px] cursor-pointer transition ${
+              tab === 'plan'
+                ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                : 'text-[#636366] dark:text-[#98989d]'
+            }`}
+          >
+            월 정산 (B3~N16)
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 space-y-4">
+        {tab === 'agg' ? (
+          <>
+            <p className="text-xs text-[#8e8e93] dark:text-[#98989d] px-1">
+              사용일지(원장) 입력 즉시 자동 계산되는 통장별 입금·출금·잔액 집계표입니다.
+            </p>
+
+            {/* B19~Q32 집계 테이블 */}
+            <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs">
+              <div className="grid grid-cols-4 px-3.5 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] font-semibold text-[#8e8e93] dark:text-[#98989d]">
+                <span>통장</span>
+                <span className="text-right">입금</span>
+                <span className="text-right">출금</span>
+                <span className="text-right">누적 잔액</span>
+              </div>
+              <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+                {aggRows.map(({ account, inSum, outSum, endingBalance }) => (
+                  <div
+                    key={account.code}
+                    className="grid grid-cols-4 px-3.5 py-3 items-center tabular-nums"
+                  >
+                    <span className="font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] truncate">
+                      <span className="font-mono text-[#8e8e93] dark:text-[#98989d] mr-1">
+                        {account.code}
+                      </span>
+                      {account.name}
+                    </span>
+                    <span className="text-right text-[#007aff] dark:text-[#409cff] font-medium">
+                      {formatNumber(inSum)}
+                    </span>
+                    <span className="text-right text-[#ff3b30] dark:text-[#ff6961] font-medium">
+                      {formatNumber(outSum)}
+                    </span>
+                    <span className="text-right font-bold text-[#1c1c1e] dark:text-[#f2f2f7]">
+                      {formatNumber(endingBalance)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-4 px-3.5 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#d1d1d6] dark:border-[#38383a] font-bold tabular-nums">
+                <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">합계</span>
+                <span className="text-right text-[#007aff] dark:text-[#409cff]">
+                  {formatNumber(totalIn)}
+                </span>
+                <span className="text-right text-[#ff3b30] dark:text-[#ff6961]">
+                  {formatNumber(totalOut)}
+                </span>
+                <span className="text-right text-[#1c1c1e] dark:text-[#f2f2f7]">
+                  {formatNumber(totalBalance)}
+                </span>
+              </div>
+            </div>
+
+            {/* 통장별 잔액 비중 막대 */}
+            <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] p-4 space-y-3 shadow-2xs">
+              <div className="text-xs font-semibold text-[#636366] dark:text-[#98989d]">
+                통장별 누적 잔액 비교
+              </div>
+              <div className="space-y-2.5">
+                {aggRows.map(({ account, endingBalance }) => {
+                  const pct = Math.max(0, Math.round((endingBalance / maxBalance) * 100));
+                  return (
+                    <div key={account.code} className="space-y-1 text-xs">
+                      <div className="flex justify-between">
+                        <span className="font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
+                          {account.code} · {account.name}
+                        </span>
+                        <span className="font-semibold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
+                          {formatKrw(endingBalance)}
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#007aff] dark:bg-[#0a84ff] transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-3 flex items-center gap-2 text-xs text-[#636366] dark:text-[#98989d] shadow-2xs">
+              <Lock className="w-4 h-4 text-[#8e8e93] shrink-0" />
+              <span>
+                이 화면(B3~N16)은 PC Google 시트에서 매월 입력한 공동통장 입금 전 정산표를
+                읽기 전용으로 조회합니다.
+              </span>
+            </div>
+
+            {!matchedPlan ? (
+              <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] py-12 px-4 text-center text-xs text-[#8e8e93] dark:text-[#98989d]">
+                {year}년 {month}월에 등록된 PC 월 정산 데이터가 없습니다.
+              </div>
+            ) : (
+              (() => {
+                const totals = calculatePcPlanTotals(matchedPlan);
+                return (
+                  <div className="space-y-3">
+                    {(
+                      [
+                        ['상민 월 정산', matchedPlan.sangmin, totals.sangminRemaining],
+                        ['은지 월 정산', matchedPlan.eunji, totals.eunjiRemaining],
+                      ] as const
+                    ).map(([title, items, remaining]) => (
+                      <div
+                        key={title}
+                        className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs"
+                      >
+                        <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
+                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
+                          <span className="text-[#8e8e93] dark:text-[#98989d] font-normal">
+                            PC 시트 원본
+                          </span>
+                        </div>
+                        <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+                          {items.map((item) => (
+                            <div
+                              key={item.label}
+                              className="px-4 py-2.5 flex justify-between items-center"
+                            >
+                              <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                                {item.label}
+                              </span>
+                              <span
+                                className={`tabular-nums font-medium ${
+                                  item.amount >= 0
+                                    ? 'text-[#007aff] dark:text-[#409cff]'
+                                    : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                }`}
+                              >
+                                {formatNumber(item.amount)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold">
+                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                            공동통장 보낼 돈
+                          </span>
+                          <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
+                            {formatKrw(remaining)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border-2 border-[#007aff] dark:border-[#0a84ff] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs">
+                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                        부부 합계 공동 입금 예정
+                      </span>
+                      <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
+                        {formatKrw(totals.combinedRemaining)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,620 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BarChart3, CalendarDays, Plus, RefreshCw, Settings, Wallet } from 'lucide-react';
+import { DayDetailSheet } from './components/DayDetailSheet';
+import { EntryModal } from './components/EntryModal';
+import { parseAndValidateBackupJson } from './domain/backup';
+import { exportEntriesToCsv, importEntriesFromCsv } from './domain/csv';
+import { AssetsPage } from './pages/AssetsPage';
+import { LedgerCalendarPage } from './pages/LedgerCalendarPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { StatsPage } from './pages/StatsPage';
+import { GoogleSheetsRepository } from './repositories/GoogleSheetsRepository';
+import type { LedgerRepository } from './repositories/LedgerRepository';
+import { LocalStorageRepository } from './repositories/LocalStorageRepository';
+import type {
+  AccountCode,
+  CodeMasterItem,
+  EntryDraft,
+  JournalEntry,
+  PcMonthlySettlementPlan,
+} from './types/ledger';
+import { pad2 } from './utils/format';
+import {
+  loadSheetsConnection,
+  saveSheetsConnection,
+  type SavedSheetsConnection,
+} from './utils/sheetsConfig';
+import {
+  applyThemeToDocument,
+  getSavedTheme,
+  saveTheme,
+  type ThemeMode,
+} from './utils/theme';
+
+type AppTab = 'ledger' | 'assets' | 'stats' | 'settings';
+
+const localRepository = new LocalStorageRepository();
+
+const NAV_ITEMS: readonly { key: AppTab; label: string; icon: typeof CalendarDays }[] = [
+  { key: 'ledger', label: '가계부', icon: CalendarDays },
+  { key: 'assets', label: '자산', icon: Wallet },
+  { key: 'stats', label: '통계', icon: BarChart3 },
+  { key: 'settings', label: '설정', icon: Settings },
+];
+
+function triggerDownload(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function formatNowTime(): string {
+  const now = new Date();
+  return `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+}
+
+/**
+ * 부부 공동 가계부 웹앱 메인 컨테이너
+ * - 기본: LocalStorageRepository (로컬 더미 모드)
+ * - 설정에서 사본 시트 URL 연결 시: GoogleSheetsRepository로 즉시 전환
+ */
+export default function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>('ledger');
+  const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
+  const [sheetsConfig, setSheetsConfig] = useState<SavedSheetsConnection>(() =>
+    loadSheetsConnection(),
+  );
+  const [syncing, setSyncing] = useState(false);
+
+  const [year, setYear] = useState(2027);
+  const [month, setMonth] = useState(1);
+  const [selectedDay, setSelectedDay] = useState(5);
+  const [daySheetOpen, setDaySheetOpen] = useState(false);
+
+  const [selectedAssetCode, setSelectedAssetCode] = useState<AccountCode | null>(null);
+
+  const [codeMaster, setCodeMaster] = useState<readonly CodeMasterItem[]>([]);
+  const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [pcPlans, setPcPlans] = useState<PcMonthlySettlementPlan[]>([]);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
+
+  const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+
+  const activeRepository: LedgerRepository = useMemo(() => {
+    if (sheetsConfig.mode === 'sheets' && sheetsConfig.webAppUrl) {
+      return new GoogleSheetsRepository({
+        webAppUrl: sheetsConfig.webAppUrl,
+        pin: sheetsConfig.pin,
+      });
+    }
+    return localRepository;
+  }, [sheetsConfig.mode, sheetsConfig.webAppUrl, sheetsConfig.pin]);
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    saveTheme(theme);
+  }, [theme]);
+
+  const showToast = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
+    setToast({ msg, kind });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const loadFromRepository = useCallback(
+    async (repo: LedgerRepository, isSheets: boolean) => {
+      setSyncing(true);
+      try {
+        if (isSheets && repo instanceof GoogleSheetsRepository) {
+          const snapshot = await repo.loadAllSnapshot();
+          setCodeMaster(snapshot.codeMaster);
+          setEntries(snapshot.entries);
+          setPcPlans(snapshot.pcMonthlyPlans);
+          setSheetsConfig((prev) => {
+            const updated: SavedSheetsConnection = {
+              ...prev,
+              lastSyncedAt: formatNowTime(),
+            };
+            saveSheetsConnection(updated);
+            return updated;
+          });
+        } else {
+          const [codes, rows, plans] = await Promise.all([
+            repo.getCodeMaster(),
+            repo.getEntries(),
+            repo.getPcMonthlyPlans(),
+          ]);
+          setCodeMaster(codes);
+          setEntries(rows);
+          setPcPlans(plans);
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `데이터 불러오기 실패: ${err.message}`
+            : '데이터를 불러오지 못했습니다.',
+          'err',
+        );
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    void loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
+  }, [activeRepository, sheetsConfig.mode, loadFromRepository]);
+
+  const handleConnectSheets = async (webAppUrl: string, pin: string) => {
+    if (!webAppUrl.startsWith('https://')) {
+      showToast('https:// 로 시작하는 Apps Script 웹앱 URL을 입력해 주세요.', 'err');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const candidate = new GoogleSheetsRepository({ webAppUrl, pin });
+      const snapshot = await candidate.loadAllSnapshot();
+      const nextConfig: SavedSheetsConnection = {
+        mode: 'sheets',
+        webAppUrl,
+        pin,
+        lastSyncedAt: formatNowTime(),
+      };
+      saveSheetsConnection(nextConfig);
+      setSheetsConfig(nextConfig);
+      setCodeMaster(snapshot.codeMaster);
+      setEntries(snapshot.entries);
+      setPcPlans(snapshot.pcMonthlyPlans);
+      showToast(`Google 시트 사본 연결 성공! (${snapshot.entries.length}건 동기화)`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `연결 실패: ${err.message}`
+          : 'Google 시트 연결에 실패했습니다. URL과 암호를 확인해 주세요.',
+        'err',
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleSyncSheets = async () => {
+    if (sheetsConfig.mode !== 'sheets') return;
+    await loadFromRepository(activeRepository, true);
+    showToast('Google 시트에서 최신 내역을 불러왔습니다.');
+  };
+
+  const handleDisconnectSheets = async () => {
+    const nextConfig: SavedSheetsConnection = {
+      ...sheetsConfig,
+      mode: 'local',
+      lastSyncedAt: '',
+    };
+    saveSheetsConnection(nextConfig);
+    setSheetsConfig(nextConfig);
+    await loadFromRepository(localRepository, false);
+    showToast('연결을 해제하고 로컬 더미 모드로 돌아왔습니다.');
+  };
+
+  const handlePrevMonth = () => {
+    setDaySheetOpen(false);
+    setSelectedDay(1);
+    if (month === 1) {
+      setYear((y) => y - 1);
+      setMonth(12);
+    } else {
+      setMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    setDaySheetOpen(false);
+    setSelectedDay(1);
+    if (month === 12) {
+      setYear((y) => y + 1);
+      setMonth(1);
+    } else {
+      setMonth((m) => m + 1);
+    }
+  };
+
+  const handleOpenNewModal = () => {
+    setEditingEntry(null);
+    setModalOpen(true);
+  };
+
+  const handleOpenEditModal = (entry: JournalEntry) => {
+    setDaySheetOpen(false);
+    setEditingEntry(entry);
+    setModalOpen(true);
+  };
+
+  const handleSaveEntry = async (draft: EntryDraft, target: JournalEntry | null) => {
+    if (target) {
+      const updated = target.transferGroupId
+        ? await activeRepository.updateTransferPair(target.transferGroupId, draft)
+        : await activeRepository.updateEntry(target.id, draft);
+      setEntries(updated);
+      showToast(
+        draft.mode === 'transfer'
+          ? '이체 내역(2줄)을 수정했습니다.'
+          : '가계부 내역을 수정했습니다.',
+      );
+    } else if (draft.mode === 'transfer') {
+      await activeRepository.addTransferPair(draft);
+      setEntries(await activeRepository.getEntries());
+      showToast('이체 내역 2줄이 저장되었습니다.');
+    } else {
+      await activeRepository.addEntry(draft);
+      setEntries(await activeRepository.getEntries());
+      showToast('새 내역이 저장되었습니다.');
+    }
+    setYear(draft.year);
+    setMonth(draft.month);
+    setSelectedDay(draft.day);
+  };
+
+  const handleDeleteEntry = async (target: JournalEntry) => {
+    const next = await activeRepository.deleteEntry(target.id);
+    setEntries(next);
+    showToast(
+      target.transferGroupId
+        ? '이체 쌍 전표 2줄을 함께 삭제했습니다.'
+        : '내역을 삭제했습니다.',
+    );
+  };
+
+  const handleExportJson = async () => {
+    const payload = await activeRepository.exportBackup();
+    const filename = `ledger_backup_${year}${pad2(month)}.json`;
+    triggerDownload(filename, JSON.stringify(payload, null, 2), 'application/json');
+    showToast('전체 백업 JSON 파일을 내려받았습니다.');
+  };
+
+  const handleImportJson = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseAndValidateBackupJson(text);
+      await activeRepository.importBackup(parsed);
+      await loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
+      showToast(`백업에서 ${parsed.entries.length}건의 기록을 복원했습니다.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '올바른 JSON 백업 파일이 아닙니다.', 'err');
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csvBody = exportEntriesToCsv(entries, codeMaster, year);
+    const bom = '\uFEFF';
+    triggerDownload(`ledger_${year}.csv`, bom + csvBody, 'text/csv;charset=utf-8;');
+    showToast(`${year}년 사용일지 CSV 파일을 내려받았습니다.`);
+  };
+
+  const handleImportCsv = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = importEntriesFromCsv(text, codeMaster, year);
+      if (parsed.length === 0) {
+        showToast('불러올 거래 행이 없습니다.', 'err');
+        return;
+      }
+      const next = await activeRepository.appendImportedEntries(parsed);
+      setEntries(next);
+      showToast(`CSV에서 ${parsed.length}건의 내역을 불러왔습니다.`);
+    } catch {
+      showToast('CSV 파일을 읽는 중 오류가 발생했습니다.', 'err');
+    }
+  };
+
+  const handleResetToSeed = async () => {
+    await localRepository.resetToSeed();
+    await loadFromRepository(localRepository, false);
+    setSelectedAssetCode(null);
+    setDaySheetOpen(false);
+    setYear(2027);
+    setMonth(1);
+    setSelectedDay(5);
+    showToast('가짜 테스트 데이터를 초기 상태로 되돌렸습니다.');
+  };
+
+  const counterpartEntry = editingEntry?.transferGroupId
+    ? entries.find(
+        (e) => e.transferGroupId === editingEntry.transferGroupId && e.id !== editingEntry.id,
+      ) ?? null
+    : null;
+
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const yearsSummary = Array.from(new Set(entries.map((e) => e.year)))
+    .sort((a, b) => a - b)
+    .map((y) => `${y}년`)
+    .join(', ');
+
+  const isSheetsConnected = sheetsConfig.mode === 'sheets';
+
+  const headerTitle =
+    activeTab === 'ledger'
+      ? '가계부'
+      : activeTab === 'assets'
+        ? '자산'
+        : activeTab === 'stats'
+          ? '통계'
+          : '설정';
+
+  return (
+    <div className="min-h-screen bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
+      {/* 데스크톱 좌측 사이드바 */}
+      <aside className="hidden md:flex md:sticky md:top-0 md:h-screen md:w-56 md:flex-col md:shrink-0 bg-white dark:bg-[#1c1c1e] border-r border-[#d1d1d6] dark:border-[#2c2c2e] p-4 justify-between">
+        <div className="space-y-6">
+          <div className="px-2">
+            <div className="text-lg font-bold tracking-tight">우리집 가계부</div>
+            <div
+              className={`text-xs mt-0.5 font-medium ${
+                isSheetsConnected
+                  ? 'text-[#248a3d] dark:text-[#30d158]'
+                  : 'text-[#8e8e93] dark:text-[#98989d]'
+              }`}
+            >
+              {isSheetsConnected ? 'Google 시트 사본 연결됨' : '더미 데이터 테스트 중'}
+            </div>
+          </div>
+
+          <nav className="space-y-1" aria-label="데스크톱 메뉴">
+            {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+              const active = activeTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(key);
+                    setDaySheetOpen(false);
+                    if (key === 'assets') setSelectedAssetCode(null);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer transition ${
+                    active
+                      ? 'bg-[#e5f1ff] dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff]'
+                      : 'text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={handleOpenNewModal}
+              className="w-full py-3 rounded-2xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm cursor-pointer hover:opacity-95"
+            >
+              <Plus className="w-4 h-4" />
+              가계부 입력
+            </button>
+
+            {isSheetsConnected && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void handleSyncSheets()}
+                className="w-full py-2.5 rounded-2xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1c1c1e] dark:text-[#f2f2f7] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? '동기화 중...' : '시트 새로고침'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="px-2 text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
+          {isSheetsConnected ? '사본 시트 연동 모드' : '원본 Google 시트 미연결'}
+          <br />
+          코드마스터 읽기 전용
+        </div>
+      </aside>
+
+      {/* 메인 콘텐츠 컬럼 */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* 모바일 상단 헤더 */}
+        <header className="md:hidden bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-3 flex items-center justify-between sticky top-0 z-20">
+          <h1 className="text-lg font-bold tracking-tight">{headerTitle}</h1>
+          <div className="flex items-center gap-2">
+            {isSheetsConnected && (
+              <button
+                type="button"
+                aria-label="시트 새로고침"
+                disabled={syncing}
+                onClick={() => void handleSyncSheets()}
+                className="p-1.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#007aff] dark:text-[#409cff] cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+            <span
+              className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${
+                isSheetsConnected
+                  ? 'bg-[#34c759]/15 text-[#248a3d] dark:text-[#30d158]'
+                  : 'bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
+              }`}
+            >
+              {isSheetsConnected ? '시트 연결' : '더미 모드'}
+            </span>
+          </div>
+        </header>
+
+        {/* 토스트 알림 */}
+        {toast && (
+          <div className="fixed bottom-20 left-4 right-20 md:right-auto md:bottom-auto md:top-4 md:left-1/2 md:-translate-x-1/2 z-50 md:w-full md:max-w-md pointer-events-none">
+            <div
+              className={`rounded-2xl px-4 py-2.5 text-xs font-semibold text-white shadow-lg text-center ${
+                toast.kind === 'err'
+                  ? 'bg-[#ff3b30]'
+                  : 'bg-[#1c1c1e] dark:bg-[#2c2c2e] dark:border dark:border-[#38383a]'
+              }`}
+            >
+              {toast.msg}
+            </div>
+          </div>
+        )}
+
+        <main className="flex-1 w-full max-w-2xl mx-auto pb-28 md:pb-8">
+          {activeTab === 'ledger' && (
+            <LedgerCalendarPage
+              year={year}
+              month={month}
+              selectedDay={selectedDay}
+              daySheetOpen={daySheetOpen}
+              entries={entries}
+              onPrevMonth={handlePrevMonth}
+              onNextMonth={handleNextMonth}
+              onSelectDay={(d) => {
+                setSelectedDay(d);
+                setDaySheetOpen(true);
+              }}
+            />
+          )}
+
+          {activeTab === 'assets' && (
+            <AssetsPage
+              year={year}
+              month={month}
+              selectedCode={selectedAssetCode}
+              codeMaster={codeMaster}
+              entries={entries}
+              onSelectAccount={setSelectedAssetCode}
+              onChangeYearMonth={(y, m) => {
+                setYear(y);
+                setMonth(m);
+              }}
+              onEditEntry={handleOpenEditModal}
+            />
+          )}
+
+          {activeTab === 'stats' && (
+            <StatsPage
+              year={year}
+              month={month}
+              codeMaster={codeMaster}
+              entries={entries}
+              pcPlans={pcPlans}
+              onPrevMonth={handlePrevMonth}
+              onNextMonth={handleNextMonth}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsPage
+              year={year}
+              entryCount={entries.length}
+              yearsSummary={yearsSummary}
+              theme={theme}
+              sheetsConfig={sheetsConfig}
+              syncing={syncing}
+              codeMaster={codeMaster}
+              onChangeTheme={(next) => {
+                setTheme(next);
+                showToast(
+                  next === 'dark' ? '다크 모드로 전환했습니다.' : '일반 모드로 전환했습니다.',
+                );
+              }}
+              onConnectSheets={handleConnectSheets}
+              onSyncSheets={handleSyncSheets}
+              onDisconnectSheets={handleDisconnectSheets}
+              onExportJson={handleExportJson}
+              onImportJson={handleImportJson}
+              onExportCsv={handleExportCsv}
+              onImportCsv={handleImportCsv}
+              onResetToSeed={handleResetToSeed}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* 모바일 우하단 플로팅 + 버튼 */}
+      {(activeTab === 'ledger' || activeTab === 'assets') && (
+        <button
+          type="button"
+          aria-label="가계부 입력"
+          onClick={handleOpenNewModal}
+          className="md:hidden fixed right-4 bottom-20 z-30 w-13 h-13 rounded-full bg-[#007aff] dark:bg-[#0a84ff] text-white shadow-lg flex items-center justify-center cursor-pointer active:scale-95 transition"
+        >
+          <Plus className="w-6 h-6" />
+        </button>
+      )}
+
+      {/* 모바일 하단 4탭바 */}
+      <nav
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#1c1c1e]/95 backdrop-blur-xs border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-4 pt-1.5 pb-2"
+        aria-label="모바일 하단 메뉴"
+      >
+        {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+          const active = activeTab === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                setActiveTab(key);
+                setDaySheetOpen(false);
+                if (key === 'assets') setSelectedAssetCode(null);
+              }}
+              className={`flex flex-col items-center gap-0.5 py-0.5 cursor-pointer ${
+                active
+                  ? 'text-[#007aff] dark:text-[#0a84ff] font-semibold'
+                  : 'text-[#8e8e93] dark:text-[#98989d]'
+              }`}
+            >
+              <Icon className="w-5 h-5" strokeWidth={1.8} />
+              <span className="text-[11px] leading-tight">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* ① 가계부 하단 일자 상세 패널 */}
+      <DayDetailSheet
+        open={activeTab === 'ledger' && daySheetOpen}
+        year={year}
+        month={month}
+        day={selectedDay}
+        daysInMonth={daysInMonth}
+        entries={entries}
+        codeMaster={codeMaster}
+        onClose={() => setDaySheetOpen(false)}
+        onChangeDay={(nextDay) => setSelectedDay(nextDay)}
+        onAddNew={() => {
+          setDaySheetOpen(false);
+          handleOpenNewModal();
+        }}
+        onEditEntry={handleOpenEditModal}
+      />
+
+      {/* ⑤ 가계부 입력 모달 */}
+      <EntryModal
+        open={modalOpen}
+        codeMaster={codeMaster}
+        editingEntry={editingEntry}
+        counterpartEntry={counterpartEntry}
+        defaultYear={year}
+        defaultMonth={month}
+        defaultDay={selectedDay}
+        defaultAccountCode={selectedAssetCode ?? 'C'}
+        onClose={() => setModalOpen(false)}
+        onSave={handleSaveEntry}
+        onDelete={handleDeleteEntry}
+      />
+    </div>
+  );
+}

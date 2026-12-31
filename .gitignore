@@ -1,0 +1,8 @@
+# Ignore system/home files, dependencies, build outputs, and user uploads
+.*
+!.gitignore
+!.github/
+node_modules/
+dist/
+upload/
+*.tsbuildinfo
