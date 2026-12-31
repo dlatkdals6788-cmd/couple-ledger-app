@@ -16,6 +16,7 @@ import type {
   CodeMasterItem,
   EntryDraft,
   JournalEntry,
+  OpeningBalanceItem,
   PcMonthlySettlementPlan,
 } from './types/ledger';
 import { pad2 } from './utils/format';
@@ -33,8 +34,10 @@ import {
   buildDeleteSyncOp,
   buildSyncOpFromDraft,
   clearSheetsSyncCache,
+  loadCachedOpeningBalances,
   loadCachedSheetsEntries,
   loadOutbox,
+  saveCachedOpeningBalances,
   saveCachedSheetsEntries,
   saveOutbox,
   type PendingSyncOp,
@@ -85,15 +88,19 @@ export default function App() {
   );
   const [syncing, setSyncing] = useState(false);
 
-  const [year, setYear] = useState(2027);
-  const [month, setMonth] = useState(1);
-  const [selectedDay, setSelectedDay] = useState(5);
+  const initialSheetsMode = sheetsConfig.mode === 'sheets';
+  const [year, setYear] = useState(() => (initialSheetsMode ? new Date().getFullYear() : 2027));
+  const [month, setMonth] = useState(() => (initialSheetsMode ? new Date().getMonth() + 1 : 1));
+  const [selectedDay, setSelectedDay] = useState(() => (initialSheetsMode ? new Date().getDate() : 5));
   const [daySheetOpen, setDaySheetOpen] = useState(false);
 
   const [selectedAssetCode, setSelectedAssetCode] = useState<AccountCode | null>(null);
 
   const [codeMaster, setCodeMaster] = useState<readonly CodeMasterItem[]>([]);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [openingBalances, setOpeningBalances] = useState<OpeningBalanceItem[]>(() =>
+    initialSheetsMode ? loadCachedOpeningBalances() : [],
+  );
   const [pcPlans, setPcPlans] = useState<PcMonthlySettlementPlan[]>([]);
   const [pendingOps, setPendingOps] = useState<PendingSyncOp[]>(() => loadOutbox());
 
@@ -208,14 +215,18 @@ export default function App() {
   );
 
   const loadFromRepository = useCallback(
-    async (repo: LedgerRepository, isSheets: boolean) => {
-      if (isSheets) {
+    async (repo: LedgerRepository, isSheets: boolean, options?: { silent?: boolean }) => {
+      if (isSheets && !options?.silent) {
         const cached = loadCachedSheetsEntries();
         if (cached) {
           setEntries(applyOpsToEntries(cached, pendingOpsRef.current));
         }
+        const cachedOpenings = loadCachedOpeningBalances();
+        if (cachedOpenings.length > 0) {
+          setOpeningBalances(cachedOpenings);
+        }
       }
-      setSyncing(true);
+      if (!options?.silent) setSyncing(true);
       try {
         if (isSheets && repo instanceof GoogleSheetsRepository) {
           if (pendingOpsRef.current.length > 0) {
@@ -228,6 +239,8 @@ export default function App() {
           const snapshot = await repo.loadAllSnapshot();
           setCodeMaster(snapshot.codeMaster);
           saveCachedSheetsEntries(snapshot.entries);
+          saveCachedOpeningBalances(snapshot.openingBalances);
+          setOpeningBalances(snapshot.openingBalances);
           setEntries(applyOpsToEntries(snapshot.entries, pendingOpsRef.current));
           setPcPlans(snapshot.pcMonthlyPlans);
           setSheetsConfig((prev) => {
@@ -246,17 +259,20 @@ export default function App() {
           ]);
           setCodeMaster(codes);
           setEntries(rows);
+          setOpeningBalances([]);
           setPcPlans(plans);
         }
       } catch (err) {
-        showToast(
-          err instanceof Error
-            ? `데이터 불러오기 실패: ${err.message}`
-            : '데이터를 불러오지 못했습니다.',
-          'err',
-        );
+        if (!options?.silent) {
+          showToast(
+            err instanceof Error
+              ? `데이터 불러오기 실패: ${err.message}`
+              : '데이터를 불러오지 못했습니다.',
+            'err',
+          );
+        }
       } finally {
-        setSyncing(false);
+        if (!options?.silent) setSyncing(false);
       }
     },
     [showToast, updatePendingOps],
@@ -266,29 +282,58 @@ export default function App() {
     void loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
   }, [activeRepository, sheetsConfig.mode, loadFromRepository]);
 
-  // 1분 배치 모드 타이머 & 앱 백그라운드 전환 시 대기 내역 자동 전송
+  // 1분 주기 자동 수신(PC 입력 내용 반영) + 앱 복귀 시 자동 수신 + 1분 배치 전송
+  const lastSilentPullRef = useRef(0);
   useEffect(() => {
-    if (sheetsConfig.mode !== 'sheets' || pendingOps.length === 0) return;
+    if (sheetsConfig.mode !== 'sheets' || !(activeRepository instanceof GoogleSheetsRepository)) {
+      return;
+    }
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden' && pendingOpsRef.current.length > 0) {
         void flushOutbox();
+        return;
+      }
+      if (
+        document.visibilityState === 'visible' &&
+        pendingOpsRef.current.length === 0 &&
+        !isFlushingRef.current &&
+        Date.now() - lastSilentPullRef.current > 15_000
+      ) {
+        lastSilentPullRef.current = Date.now();
+        void loadFromRepository(activeRepository, true, { silent: true });
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
-    let intervalId: number | undefined;
-    if (sheetsConfig.syncMode === 'batch_1m') {
-      intervalId = window.setInterval(() => {
+    const intervalId = window.setInterval(() => {
+      if (sheetsConfig.syncMode === 'batch_1m' && pendingOpsRef.current.length > 0) {
         void flushOutbox({ showSuccessToast: true });
-      }, 60_000);
-    }
+        return;
+      }
+      if (
+        document.visibilityState === 'visible' &&
+        !modalOpen &&
+        pendingOpsRef.current.length === 0 &&
+        !isFlushingRef.current
+      ) {
+        lastSilentPullRef.current = Date.now();
+        void loadFromRepository(activeRepository, true, { silent: true });
+      }
+    }, 60_000);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
-      if (intervalId !== undefined) window.clearInterval(intervalId);
+      window.clearInterval(intervalId);
     };
-  }, [sheetsConfig.mode, sheetsConfig.syncMode, pendingOps.length, flushOutbox]);
+  }, [
+    sheetsConfig.mode,
+    sheetsConfig.syncMode,
+    activeRepository,
+    modalOpen,
+    flushOutbox,
+    loadFromRepository,
+  ]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -357,10 +402,16 @@ export default function App() {
       };
       saveSheetsConnection(nextConfig);
       saveCachedSheetsEntries(snapshot.entries);
+      saveCachedOpeningBalances(snapshot.openingBalances);
       setSheetsConfig(nextConfig);
       setCodeMaster(snapshot.codeMaster);
+      setOpeningBalances(snapshot.openingBalances);
       setEntries(applyOpsToEntries(snapshot.entries, pendingOpsRef.current));
       setPcPlans(snapshot.pcMonthlyPlans);
+      const now = new Date();
+      setYear(now.getFullYear());
+      setMonth(now.getMonth() + 1);
+      setSelectedDay(now.getDate());
       showToast(`Google 시트 사본 연결 성공! (${snapshot.entries.length}건 동기화)`);
     } catch (err) {
       showToast(
@@ -400,6 +451,10 @@ export default function App() {
   const handleDisconnectSheets = async () => {
     updatePendingOps(() => []);
     clearSheetsSyncCache();
+    setOpeningBalances([]);
+    setYear(2027);
+    setMonth(1);
+    setSelectedDay(5);
     const nextConfig: SavedSheetsConnection = {
       ...sheetsConfig,
       mode: 'local',
@@ -784,18 +839,15 @@ export default function App() {
 
           {activeTab === 'assets' && (
             <AssetsPage
-              year={year}
-              month={month}
+              currentYear={isSheetsConnected ? new Date().getFullYear() : 2027}
+              currentMonth={isSheetsConnected ? new Date().getMonth() + 1 : 1}
               selectedCode={selectedAssetCode}
               codeMaster={codeMaster}
               entries={entries}
+              openingBalances={openingBalances}
               onSelectAccount={(nextCode) => {
                 setSelectedAssetCode(nextCode);
                 scrollToTop();
-              }}
-              onChangeYearMonth={(y, m) => {
-                setYear(y);
-                setMonth(m);
               }}
               onEditEntry={handleOpenEditModal}
               onScrollReset={scrollToTop}
@@ -808,6 +860,7 @@ export default function App() {
               month={month}
               codeMaster={codeMaster}
               entries={entries}
+              openingBalances={openingBalances}
               pcPlans={pcPlans}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}

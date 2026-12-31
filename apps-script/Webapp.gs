@@ -37,6 +37,7 @@ function doGet(e) {
         codeMaster: readCodeMaster_(),
         entries: readAllEntries_(),
         pcMonthlyPlans: readAllPcPlans_(),
+        openingBalances: readOpeningBalances_(),
       });
     }
     return jsonResponse_({ ok: false, error: '지원하지 않는 GET action입니다.' });
@@ -310,6 +311,80 @@ function readAllPcPlans_() {
   });
 
   return plans;
+}
+
+/**
+ * 2025(및 2026 이월행) 시트에 수식 없이 직접 입력된 통장 기초 이월 잔액을 동적으로 읽어옵니다.
+ * - 예: 2025!P13(10월 저금통장), 2025!S15(12월 여행통장), 2025!V15(12월 생활비현금) 등
+ */
+function readOpeningBalances_() {
+  const ss = getTargetSpreadsheet_();
+  const codeMaster = readCodeMaster_();
+  const codeByName = {};
+  codeMaster.forEach(function (c) {
+    codeByName[c.name] = c.code;
+  });
+
+  const openings = [];
+  const seenCodes = {};
+
+  const sheet2025 = ss.getSheetByName('2025');
+  if (sheet2025) {
+    const range = sheet2025.getRange('B3:AF15');
+    const values = range.getValues();
+    const formulas = range.getFormulas();
+    const headers = (values[0] || []).map(function (h) {
+      return String(h || '').trim();
+    });
+
+    for (let c = 1; c < headers.length; c++) {
+      const h = headers[c];
+      if (!h || h.indexOf('잔액') === -1) continue;
+      const accountName = h.replace(/\s*잔액$/, '').trim();
+      const code = codeByName[accountName];
+      if (!code) continue;
+
+      for (let r = 1; r < values.length; r++) {
+        const month = Number(String(values[r][0] || '').replace(/\D/g, ''));
+        if (!month || month < 1 || month > 12) continue;
+
+        const formula = String(formulas[r][c] || '').trim();
+        const val = Number(values[r][c]) || 0;
+        if (!formula && val !== 0) {
+          const rowIn = c >= 2 ? Number(values[r][c - 2]) || 0 : 0;
+          const rowOut = c >= 1 ? Number(values[r][c - 1]) || 0 : 0;
+          const openingAmount = val - (rowIn - rowOut);
+          openings.push({ year: 2025, month: month, code: code, amount: openingAmount });
+          seenCodes[code] = true;
+        }
+      }
+    }
+  }
+
+  const sheet2026 = ss.getSheetByName('2026');
+  if (sheet2026) {
+    const range26 = sheet2026.getRange('B19:T20');
+    const vals26 = range26.getValues();
+    const fms26 = range26.getFormulas();
+    const headers26 = (vals26[0] || []).map(function (h) {
+      return String(h || '').trim();
+    });
+    for (let c = 1; c < headers26.length; c++) {
+      const h = headers26[c];
+      if (!h || h.indexOf('잔액') === -1) continue;
+      const accountName = h.replace(/\s*잔액$/, '').trim();
+      const code = codeByName[accountName];
+      if (!code || seenCodes[code]) continue;
+
+      const formula = String((fms26[1] && fms26[1][c]) || '').trim();
+      const val = Number((vals26[1] && vals26[1][c]) || 0) || 0;
+      if (!formula && val !== 0) {
+        openings.push({ year: 2026, month: 1, code: code, amount: val });
+      }
+    }
+  }
+
+  return openings;
 }
 
 function findLastDataRow_(rows, layout) {

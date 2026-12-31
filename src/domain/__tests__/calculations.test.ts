@@ -131,4 +131,24 @@ describe('가계부 순수 계산 로직 검산', () => {
     expect(evalCalcExpression('90000÷3')).toBe(30000);
     expect(evalCalcExpression('')).toBe(0);
   });
+
+  it('2025년 시트 기초 이월 잔액(openingBalances)이 누적 잔액·거래별 잔액·집계표에 정확히 합산된다', () => {
+    const entries = createSeedEntries();
+    const openings = [
+      { year: 2025, month: 10, code: 'A', amount: 1000000 },
+      { year: 2025, month: 12, code: 'B', amount: 5000 },
+    ];
+
+    expect(calculateAccountBalanceUpTo(entries, 'A', 2025, 9, openings)).toBe(0);
+    expect(calculateAccountBalanceUpTo(entries, 'A', 2025, 10, openings)).toBe(1000000);
+    expect(calculateAccountBalanceUpTo(entries, 'A', 2027, 1, openings)).toBe(4112000);
+
+    const runningA = getAccountEntriesWithRunningBalance(entries, 'A', openings);
+    expect(runningA[runningA.length - 1].runningBalance).toBe(6512000);
+
+    const stats = calculateStatsAggregation(entries, CODE_MASTER_SEED, 2027, 1, openings);
+    const byCode = Object.fromEntries(stats.map((s) => [s.account.code, s.endingBalance]));
+    expect(byCode.A).toBe(4112000);
+    expect(byCode.B).toBe(425000);
+  });
 });

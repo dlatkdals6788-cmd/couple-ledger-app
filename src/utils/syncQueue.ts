@@ -1,6 +1,6 @@
 import { createTransferPair } from '../domain/calculations';
 import { generateSortKey } from '../domain/sortKey';
-import type { EntryDraft, JournalEntry } from '../types/ledger';
+import type { EntryDraft, JournalEntry, OpeningBalanceItem } from '../types/ledger';
 
 function makeUniqueId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -33,9 +33,11 @@ export type PendingSyncOp =
 
 const OUTBOX_STORAGE_KEY = 'couple_ledger_sheets_outbox_v1';
 const CACHE_STORAGE_KEY = 'couple_ledger_sheets_cache_v1';
+const OPENING_CACHE_KEY = 'couple_ledger_sheets_openings_v1';
 
 let memoryOutbox: PendingSyncOp[] = [];
 let memoryCache: JournalEntry[] | null = null;
+let memoryOpenings: OpeningBalanceItem[] = [];
 
 export function loadOutbox(): PendingSyncOp[] {
   try {
@@ -81,12 +83,36 @@ export function saveCachedSheetsEntries(entries: readonly JournalEntry[]): void 
   }
 }
 
+export function loadCachedOpeningBalances(): OpeningBalanceItem[] {
+  try {
+    const raw = window.localStorage.getItem(OPENING_CACHE_KEY);
+    if (!raw) return [...memoryOpenings];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    memoryOpenings = parsed as OpeningBalanceItem[];
+    return [...memoryOpenings];
+  } catch {
+    return [...memoryOpenings];
+  }
+}
+
+export function saveCachedOpeningBalances(openings: readonly OpeningBalanceItem[]): void {
+  memoryOpenings = [...openings];
+  try {
+    window.localStorage.setItem(OPENING_CACHE_KEY, JSON.stringify(memoryOpenings));
+  } catch {
+    // 무시
+  }
+}
+
 export function clearSheetsSyncCache(): void {
   memoryOutbox = [];
   memoryCache = null;
+  memoryOpenings = [];
   try {
     window.localStorage.removeItem(OUTBOX_STORAGE_KEY);
     window.localStorage.removeItem(CACHE_STORAGE_KEY);
+    window.localStorage.removeItem(OPENING_CACHE_KEY);
   } catch {
     // 무시
   }

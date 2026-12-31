@@ -4,6 +4,7 @@ import type {
   EntryDraft,
   JournalEntry,
   JournalEntryWithBalance,
+  OpeningBalanceItem,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
 import { generateSortKey } from './sortKey';
@@ -83,15 +84,22 @@ export function calculateMonthlyDailySummaries(
 }
 
 /**
- * 특정 통장의 특정 연/월 말 기준 누적 잔액
+ * 특정 통장의 특정 연/월 말 기준 누적 잔액 (시트 기초 이월 잔액 포함)
  */
 export function calculateAccountBalanceUpTo(
   entries: readonly JournalEntry[],
   code: AccountCode,
   year: number,
   month: number,
+  openingBalances: readonly OpeningBalanceItem[] = [],
 ): number {
   let balance = 0;
+  for (const op of openingBalances) {
+    if (op.code !== code) continue;
+    if (op.year < year || (op.year === year && op.month <= month)) {
+      balance += op.amount;
+    }
+  }
   for (const e of entries) {
     if (e.code !== code) continue;
     if (e.year < year || (e.year === year && e.month <= month)) {
@@ -102,15 +110,30 @@ export function calculateAccountBalanceUpTo(
 }
 
 /**
- * 특정 통장의 전체 거래 내역 + 거래별 실시간 누적잔액 계산
+ * 특정 통장의 전체 거래 내역 + 거래별 실시간 누적잔액 계산 (기초 이월 잔액 포함)
  */
 export function getAccountEntriesWithRunningBalance(
   entries: readonly JournalEntry[],
   code: AccountCode,
+  openingBalances: readonly OpeningBalanceItem[] = [],
 ): JournalEntryWithBalance[] {
   const sorted = entries.filter((e) => e.code === code).sort(compareEntriesAsc);
+  const openings = openingBalances
+    .filter((op) => op.code === code)
+    .slice()
+    .sort((a, b) => a.year - b.year || a.month - b.month);
+
   let running = 0;
+  let opIdx = 0;
   return sorted.map((e) => {
+    while (
+      opIdx < openings.length &&
+      (openings[opIdx].year < e.year ||
+        (openings[opIdx].year === e.year && openings[opIdx].month <= e.month))
+    ) {
+      running += openings[opIdx].amount;
+      opIdx++;
+    }
     running += e.deposit - e.withdraw;
     return { ...e, runningBalance: running };
   });
@@ -130,6 +153,7 @@ export function calculateAccountMonthlySummary(
   entries: readonly JournalEntry[],
   code: AccountCode,
   year: number,
+  openingBalances: readonly OpeningBalanceItem[] = [],
 ): AccountPeriodRow[] {
   const rows: AccountPeriodRow[] = [];
   for (let m = 1; m <= 12; m++) {
@@ -145,7 +169,7 @@ export function calculateAccountMonthlySummary(
       period: m,
       inSum,
       outSum,
-      endingBalance: calculateAccountBalanceUpTo(entries, code, year, m),
+      endingBalance: calculateAccountBalanceUpTo(entries, code, year, m, openingBalances),
     });
   }
   return rows;
@@ -158,6 +182,7 @@ export function calculateAccountYearlySummary(
   entries: readonly JournalEntry[],
   code: AccountCode,
   years: readonly number[],
+  openingBalances: readonly OpeningBalanceItem[] = [],
 ): AccountPeriodRow[] {
   return years.map((y) => {
     let inSum = 0;
@@ -172,7 +197,7 @@ export function calculateAccountYearlySummary(
       period: y,
       inSum,
       outSum,
-      endingBalance: calculateAccountBalanceUpTo(entries, code, y, 12),
+      endingBalance: calculateAccountBalanceUpTo(entries, code, y, 12, openingBalances),
     };
   });
 }
@@ -192,6 +217,7 @@ export function calculateStatsAggregation(
   codeMaster: readonly CodeMasterItem[],
   year: number,
   month: number,
+  openingBalances: readonly OpeningBalanceItem[] = [],
 ): StatsAccountRow[] {
   return codeMaster.map((account) => {
     let inSum = 0;
@@ -206,7 +232,13 @@ export function calculateStatsAggregation(
       account,
       inSum,
       outSum,
-      endingBalance: calculateAccountBalanceUpTo(entries, account.code, year, month),
+      endingBalance: calculateAccountBalanceUpTo(
+        entries,
+        account.code,
+        year,
+        month,
+        openingBalances,
+      ),
     };
   });
 }

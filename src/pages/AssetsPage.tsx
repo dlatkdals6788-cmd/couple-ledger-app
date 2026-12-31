@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   calculateAccountBalanceUpTo,
@@ -6,17 +6,23 @@ import {
   calculateAccountYearlySummary,
   getAccountEntriesWithRunningBalance,
 } from '../domain/calculations';
-import type { AccountCode, AccountGroup, CodeMasterItem, JournalEntry } from '../types/ledger';
+import type {
+  AccountCode,
+  AccountGroup,
+  CodeMasterItem,
+  JournalEntry,
+  OpeningBalanceItem,
+} from '../types/ledger';
 import { formatKrw, formatNumber, getDayOfWeekLong } from '../utils/format';
 
 interface AssetsPageProps {
-  year: number;
-  month: number;
+  currentYear: number;
+  currentMonth: number;
   selectedCode: AccountCode | null;
   codeMaster: readonly CodeMasterItem[];
   entries: readonly JournalEntry[];
+  openingBalances: readonly OpeningBalanceItem[];
   onSelectAccount: (code: AccountCode | null) => void;
-  onChangeYearMonth: (nextYear: number, nextMonth: number) => void;
   onEditEntry: (entry: JournalEntry) => void;
   onScrollReset?: () => void;
 }
@@ -26,20 +32,30 @@ type AssetDetailTab = 'daily' | 'monthly' | 'yearly';
 const GROUPS: readonly AccountGroup[] = ['공동 통장', '저축 · 투자'];
 
 /**
- * ② 자산: 통장별 잔액 목록 -> 통장 상세(일일 | 월별 | 연별 + 거래별 누적잔액)
+ * ② 자산: 통장별 잔액 목록(항상 지금일자 기준) -> 통장 상세(일일 | 월별 | 연별 + 거래별 누적잔액)
  */
 export function AssetsPage({
-  year,
-  month,
+  currentYear,
+  currentMonth,
   selectedCode,
   codeMaster,
   entries,
+  openingBalances,
   onSelectAccount,
-  onChangeYearMonth,
   onEditEntry,
   onScrollReset,
 }: AssetsPageProps) {
   const [detailTab, setDetailTab] = useState<AssetDetailTab>('daily');
+  const [detailYear, setDetailYear] = useState(currentYear);
+  const [detailMonth, setDetailMonth] = useState(currentMonth);
+
+  useEffect(() => {
+    if (!selectedCode) {
+      setDetailYear(currentYear);
+      setDetailMonth(currentMonth);
+      setDetailTab('daily');
+    }
+  }, [selectedCode, currentYear, currentMonth]);
 
   const switchDetailTab = (next: AssetDetailTab) => {
     setDetailTab(next);
@@ -50,9 +66,15 @@ export function AssetsPage({
     () =>
       codeMaster.map((account) => ({
         account,
-        balance: calculateAccountBalanceUpTo(entries, account.code, year, month),
+        balance: calculateAccountBalanceUpTo(
+          entries,
+          account.code,
+          currentYear,
+          currentMonth,
+          openingBalances,
+        ),
       })),
-    [codeMaster, entries, year, month],
+    [codeMaster, entries, currentYear, currentMonth, openingBalances],
   );
 
   const totalBalance = useMemo(
@@ -77,7 +99,7 @@ export function AssetsPage({
       <div className="p-3.5 space-y-3">
         <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] p-3.5 text-center shadow-2xs">
           <div className="text-xs text-[#8e8e93] dark:text-[#98989d]">
-            총 잔액 ({year}년 {month}월 기준 · 전체 계좌 누적)
+            총 잔액 ({currentYear}년 {currentMonth}월 기준 · 전체 계좌 누적)
           </div>
           <div className="text-xl font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
             {formatKrw(totalBalance)}
@@ -100,7 +122,9 @@ export function AssetsPage({
                     key={account.code}
                     type="button"
                     onClick={() => {
-                      switchDetailTab('daily');
+                      setDetailYear(currentYear);
+                      setDetailMonth(currentMonth);
+                      setDetailTab('daily');
                       onSelectAccount(account.code);
                     }}
                     className="w-full px-4 py-2.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
@@ -134,18 +158,40 @@ export function AssetsPage({
 
   const account = codeMaster.find((c) => c.code === selectedCode);
   const accountNameByCode = new Map(codeMaster.map((c) => [c.code, c.name]));
-  const allWithRunning = getAccountEntriesWithRunningBalance(entries, selectedCode);
-  const monthEntries = allWithRunning.filter((e) => e.year === year && e.month === month);
+  const allWithRunning = getAccountEntriesWithRunningBalance(
+    entries,
+    selectedCode,
+    openingBalances,
+  );
+  const monthEntries = allWithRunning.filter(
+    (e) => e.year === detailYear && e.month === detailMonth,
+  );
   const monthIn = monthEntries.reduce((s, e) => s + e.deposit, 0);
   const monthOut = monthEntries.reduce((s, e) => s + e.withdraw, 0);
-  const endingBal = calculateAccountBalanceUpTo(entries, selectedCode, year, month);
+  const endingBal = calculateAccountBalanceUpTo(
+    entries,
+    selectedCode,
+    detailYear,
+    detailMonth,
+    openingBalances,
+  );
 
   const availableYears = Array.from(
     new Set([2027, 2026, 2025, ...entries.map((e) => e.year)]),
   ).sort((a, b) => b - a);
 
-  const monthlyRows = calculateAccountMonthlySummary(entries, selectedCode, year);
-  const yearlyRows = calculateAccountYearlySummary(entries, selectedCode, availableYears);
+  const monthlyRows = calculateAccountMonthlySummary(
+    entries,
+    selectedCode,
+    detailYear,
+    openingBalances,
+  );
+  const yearlyRows = calculateAccountYearlySummary(
+    entries,
+    selectedCode,
+    availableYears,
+    openingBalances,
+  );
 
   const uniqueDaysDesc = Array.from(new Set(monthEntries.map((e) => e.day))).sort(
     (a, b) => b - a,
@@ -171,28 +217,42 @@ export function AssetsPage({
         </span>
       </div>
 
-      {/* 월 이동 바 */}
+      {/* 월/연 이동 바 */}
       {detailTab !== 'yearly' && (
         <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between">
           <button
             type="button"
             aria-label="이전 달"
-            onClick={() =>
-              month === 1 ? onChangeYearMonth(year - 1, 12) : onChangeYearMonth(year, month - 1)
-            }
+            onClick={() => {
+              if (detailTab === 'monthly') {
+                setDetailYear((y) => y - 1);
+              } else if (detailMonth === 1) {
+                setDetailYear((y) => y - 1);
+                setDetailMonth(12);
+              } else {
+                setDetailMonth((m) => m - 1);
+              }
+            }}
             className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
           <span className="text-sm font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
-            {detailTab === 'monthly' ? `${year}년` : `${year}년 ${month}월`}
+            {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
           </span>
           <button
             type="button"
             aria-label="다음 달"
-            onClick={() =>
-              month === 12 ? onChangeYearMonth(year + 1, 1) : onChangeYearMonth(year, month + 1)
-            }
+            onClick={() => {
+              if (detailTab === 'monthly') {
+                setDetailYear((y) => y + 1);
+              } else if (detailMonth === 12) {
+                setDetailYear((y) => y + 1);
+                setDetailMonth(1);
+              } else {
+                setDetailMonth((m) => m + 1);
+              }
+            }}
             className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
@@ -262,7 +322,7 @@ export function AssetsPage({
             </p>
             {uniqueDaysDesc.length === 0 ? (
               <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] py-12 text-center text-xs text-[#8e8e93] dark:text-[#98989d]">
-                {year}년 {month}월에 거래 내역이 없습니다.
+                {detailYear}년 {detailMonth}월에 거래 내역이 없습니다.
               </div>
             ) : (
               uniqueDaysDesc.map((d) => {
@@ -282,7 +342,7 @@ export function AssetsPage({
                       <span className="font-bold text-[#1c1c1e] dark:text-[#f2f2f7]">
                         {d}일{' '}
                         <span className="font-normal text-[#8e8e93] dark:text-[#98989d]">
-                          {getDayOfWeekLong(year, month, d)}
+                          {getDayOfWeekLong(detailYear, detailMonth, d)}
                         </span>
                       </span>
                       <div className="flex gap-2.5 tabular-nums font-semibold">
@@ -359,7 +419,7 @@ export function AssetsPage({
         {detailTab === 'monthly' && (
           <>
             <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] px-1">
-              {year}년 월을 누르면 해당 월 일일 내역으로 이동합니다
+              {detailYear}년 월을 누르면 해당 월 일일 내역으로 이동합니다
             </p>
             <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
               {monthlyRows.map((row) => (
@@ -367,7 +427,7 @@ export function AssetsPage({
                   key={row.period}
                   type="button"
                   onClick={() => {
-                    onChangeYearMonth(year, row.period);
+                    setDetailMonth(row.period);
                     switchDetailTab('daily');
                   }}
                   className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
@@ -408,7 +468,7 @@ export function AssetsPage({
                   key={row.period}
                   type="button"
                   onClick={() => {
-                    onChangeYearMonth(row.period, month);
+                    setDetailYear(row.period);
                     switchDetailTab('monthly');
                   }}
                   className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"

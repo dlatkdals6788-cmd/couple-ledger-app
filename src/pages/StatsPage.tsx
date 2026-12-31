@@ -7,6 +7,7 @@ import {
 import type {
   CodeMasterItem,
   JournalEntry,
+  OpeningBalanceItem,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
 import { formatKrw, formatNumber } from '../utils/format';
@@ -16,6 +17,7 @@ interface StatsPageProps {
   month: number;
   codeMaster: readonly CodeMasterItem[];
   entries: readonly JournalEntry[];
+  openingBalances: readonly OpeningBalanceItem[];
   pcPlans: readonly PcMonthlySettlementPlan[];
   onPrevMonth: () => void;
   onNextMonth: () => void;
@@ -31,13 +33,14 @@ export function StatsPage({
   month,
   codeMaster,
   entries,
+  openingBalances,
   pcPlans,
   onPrevMonth,
   onNextMonth,
 }: StatsPageProps) {
   const [tab, setTab] = useState<StatsTab>('agg');
 
-  const aggRows = calculateStatsAggregation(entries, codeMaster, year, month);
+  const aggRows = calculateStatsAggregation(entries, codeMaster, year, month, openingBalances);
   const totalIn = aggRows.reduce((s, r) => s + r.inSum, 0);
   const totalOut = aggRows.reduce((s, r) => s + r.outSum, 0);
   const totalBalance = aggRows.reduce((s, r) => s + r.endingBalance, 0);
@@ -105,9 +108,9 @@ export function StatsPage({
               사용일지(원장) 입력 즉시 자동 계산되는 통장별 입금·출금·잔액 집계표입니다.
             </p>
 
-            {/* B19~Q32 집계 테이블 */}
-            <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs">
-              <div className="grid grid-cols-4 px-3.5 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] font-semibold text-[#8e8e93] dark:text-[#98989d]">
+            {/* B19~Q32 집계 테이블 (천만 원 이상 금액도 겹치지 않도록 열 비율 및 간격 최적화) */}
+            <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-[11px] sm:text-xs">
+              <div className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] font-semibold text-[#8e8e93] dark:text-[#98989d]">
                 <span>통장</span>
                 <span className="text-right">입금</span>
                 <span className="text-right">출금</span>
@@ -117,7 +120,7 @@ export function StatsPage({
                 {aggRows.map(({ account, inSum, outSum, endingBalance }) => (
                   <div
                     key={account.code}
-                    className="grid grid-cols-4 px-3.5 py-3 items-center tabular-nums"
+                    className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 py-3 items-center tabular-nums"
                   >
                     <span className="font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] truncate">
                       <span className="font-mono text-[#8e8e93] dark:text-[#98989d] mr-1">
@@ -125,27 +128,27 @@ export function StatsPage({
                       </span>
                       {account.name}
                     </span>
-                    <span className="text-right text-[#007aff] dark:text-[#409cff] font-medium">
+                    <span className="text-right text-[#007aff] dark:text-[#409cff] font-medium whitespace-nowrap">
                       {formatNumber(inSum)}
                     </span>
-                    <span className="text-right text-[#ff3b30] dark:text-[#ff6961] font-medium">
+                    <span className="text-right text-[#ff3b30] dark:text-[#ff6961] font-medium whitespace-nowrap">
                       {formatNumber(outSum)}
                     </span>
-                    <span className="text-right font-bold text-[#1c1c1e] dark:text-[#f2f2f7]">
+                    <span className="text-right font-bold text-[#1c1c1e] dark:text-[#f2f2f7] whitespace-nowrap">
                       {formatNumber(endingBalance)}
                     </span>
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-4 px-3.5 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#d1d1d6] dark:border-[#38383a] font-bold tabular-nums">
+              <div className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#d1d1d6] dark:border-[#38383a] font-bold tabular-nums">
                 <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">합계</span>
-                <span className="text-right text-[#007aff] dark:text-[#409cff]">
+                <span className="text-right text-[#007aff] dark:text-[#409cff] whitespace-nowrap">
                   {formatNumber(totalIn)}
                 </span>
-                <span className="text-right text-[#ff3b30] dark:text-[#ff6961]">
+                <span className="text-right text-[#ff3b30] dark:text-[#ff6961] whitespace-nowrap">
                   {formatNumber(totalOut)}
                 </span>
-                <span className="text-right text-[#1c1c1e] dark:text-[#f2f2f7]">
+                <span className="text-right text-[#1c1c1e] dark:text-[#f2f2f7] whitespace-nowrap">
                   {formatNumber(totalBalance)}
                 </span>
               </div>

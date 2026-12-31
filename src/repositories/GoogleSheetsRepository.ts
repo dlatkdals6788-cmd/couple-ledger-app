@@ -6,6 +6,7 @@ import type {
   EntryDraft,
   JournalEntry,
   LedgerBackupPayload,
+  OpeningBalanceItem,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
 import type { PendingSyncOp } from '../utils/syncQueue';
@@ -24,6 +25,7 @@ interface BootstrapResponse {
   codeMaster?: CodeMasterItem[];
   entries?: JournalEntry[];
   pcMonthlyPlans?: PcMonthlySettlementPlan[];
+  openingBalances?: OpeningBalanceItem[];
 }
 
 interface MutateResponse {
@@ -113,6 +115,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
     codeMaster: readonly CodeMasterItem[];
     entries: JournalEntry[];
     pcMonthlyPlans: PcMonthlySettlementPlan[];
+    openingBalances: OpeningBalanceItem[];
   }> {
     const data = await this.fetchBootstrap();
     return {
@@ -120,6 +123,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
         data.codeMaster && data.codeMaster.length > 0 ? data.codeMaster : CODE_MASTER_SEED,
       entries: data.entries ?? [],
       pcMonthlyPlans: data.pcMonthlyPlans ?? [],
+      openingBalances: data.openingBalances ?? [],
     };
   }
 

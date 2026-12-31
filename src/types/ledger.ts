@@ -81,6 +81,16 @@ export interface PcMonthlySettlementPlan {
 }
 
 /**
+ * 시트 기초 이월 잔액 (2025년 등 사용일지 기록 이전의 통장 기초 잔액)
+ */
+export interface OpeningBalanceItem {
+  year: number;
+  month: number;
+  code: AccountCode;
+  amount: number;
+}
+
+/**
  * JSON 전체 백업 파일 형식
  */
 export interface LedgerBackupPayload {
@@ -88,4 +98,5 @@ export interface LedgerBackupPayload {
   exportedAt: string;
   entries: JournalEntry[];
   pcMonthlyPlans: PcMonthlySettlementPlan[];
+  openingBalances?: OpeningBalanceItem[];
 }
