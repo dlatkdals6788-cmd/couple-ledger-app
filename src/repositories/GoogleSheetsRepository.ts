@@ -48,7 +48,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
       throw new Error('Google Apps Script 웹앱 URL이 설정되지 않았습니다.');
     }
     this.config = config;
-    this.fetchImpl = fetchImpl;
+    this.fetchImpl = (...args) => fetchImpl(...args);
   }
 
   private async fetchBootstrap(): Promise<BootstrapResponse> {

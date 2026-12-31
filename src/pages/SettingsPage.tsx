@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   ChevronRight,
   Cloud,
   CloudOff,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Lock,
   Moon,
   RefreshCw,
@@ -64,7 +67,10 @@ export function SettingsPage({
 
   const [urlInput, setUrlInput] = useState(sheetsConfig.webAppUrl);
   const [pinInput, setPinInput] = useState(sheetsConfig.pin);
+  const [showPin, setShowPin] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [refreshPhase, setRefreshPhase] = useState<'idle' | 'running' | 'done'>('idle');
+  const [refreshProgress, setRefreshProgress] = useState(0);
 
   useEffect(() => {
     setUrlInput(sheetsConfig.webAppUrl);
@@ -172,18 +178,28 @@ export function SettingsPage({
           </label>
 
           {/* 접속 암호 PIN 입력 */}
-          <label className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="px-4 py-3 flex items-center justify-between gap-3">
             <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d] shrink-0">
               접속 암호 (LEDGER_PIN)
             </span>
-            <input
-              type="password"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              placeholder="설정 시 입력"
-              className="w-40 text-right rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-1.5 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
-            />
-          </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type={showPin ? 'text' : 'password'}
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="설정 시 입력"
+                className="w-36 text-right rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-1.5 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+              />
+              <button
+                type="button"
+                aria-label={showPin ? '암호 숨기기' : '암호 보기'}
+                onClick={() => setShowPin((v) => !v)}
+                className="p-2 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d] cursor-pointer"
+              >
+                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
 
           {/* 연결 / 동기화 / 공유 링크 / 해제 버튼 */}
           <div className="p-3 space-y-2">
@@ -272,13 +288,18 @@ export function SettingsPage({
         <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs">
           <button
             type="button"
+            disabled={refreshPhase !== 'idle'}
             onClick={() => {
+              if (refreshPhase !== 'idle') return;
               void (async () => {
+                setRefreshPhase('running');
+                setRefreshProgress(20);
                 try {
                   if ('caches' in window) {
                     const keys = await caches.keys();
                     await Promise.all(keys.map((k) => caches.delete(k)));
                   }
+                  setRefreshProgress(55);
                   if ('serviceWorker' in navigator) {
                     const regs = await navigator.serviceWorker.getRegistrations();
                     await Promise.all(regs.map((r) => r.unregister()));
@@ -286,26 +307,65 @@ export function SettingsPage({
                 } catch {
                   // 캐시 정리 실패 시에도 강제 새로고침 진행
                 }
+                setRefreshProgress(85);
+                await new Promise((r) => window.setTimeout(r, 300));
+                setRefreshProgress(100);
+                setRefreshPhase('done');
+                await new Promise((r) => window.setTimeout(r, 500));
                 const nextUrl = new URL(window.location.href);
                 nextUrl.searchParams.set('_r', String(Date.now()));
                 window.location.replace(nextUrl.toString());
               })();
             }}
-            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer disabled:cursor-default"
           >
             <div className="flex items-center gap-3">
-              <RefreshCw className="w-4 h-4 text-[#007aff] dark:text-[#409cff]" />
+              {refreshPhase === 'done' ? (
+                <CheckCircle2 className="w-4 h-4 text-[#34c759]" />
+              ) : (
+                <RefreshCw
+                  className={`w-4 h-4 text-[#007aff] dark:text-[#409cff] ${
+                    refreshPhase === 'running' ? 'animate-spin' : ''
+                  }`}
+                />
+              )}
               <div>
                 <div className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
-                  수동 새로고침
+                  {refreshPhase === 'done'
+                    ? '새로고침 완료!'
+                    : refreshPhase === 'running'
+                      ? '최신 화면 불러오는 중...'
+                      : '수동 새로고침'}
                 </div>
                 <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
-                  최신 앱 화면과 데이터를 다시 불러옵니다
+                  {refreshPhase === 'done'
+                    ? '잠시 후 최신 버전으로 전환됩니다'
+                    : '최신 앱 화면과 데이터를 다시 불러옵니다'}
                 </div>
               </div>
             </div>
-            <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
+            {refreshPhase === 'idle' ? (
+              <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
+            ) : (
+              <span className="text-xs font-bold tabular-nums text-[#007aff] dark:text-[#409cff]">
+                {refreshProgress}%
+              </span>
+            )}
           </button>
+          {refreshPhase !== 'idle' && (
+            <div className="px-4 pb-3">
+              <div className="h-1.5 w-full rounded-full bg-[#e5e5ea] dark:bg-[#2c2c2e] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    refreshPhase === 'done'
+                      ? 'bg-[#34c759]'
+                      : 'bg-[#007aff] dark:bg-[#0a84ff]'
+                  }`}
+                  style={{ width: `${refreshProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

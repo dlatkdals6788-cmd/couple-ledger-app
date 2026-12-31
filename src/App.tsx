@@ -172,6 +172,16 @@ export default function App() {
   }, [activeRepository, sheetsConfig.mode, loadFromRepository]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('_r')) {
+      params.delete('_r');
+      const cleanQuery = params.toString();
+      const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+      window.history.replaceState(null, '', nextUrl);
+      showToast('새로고침 완료! 최신 버전이 적용되었습니다.');
+      return;
+    }
+
     const sharedUrl = consumeSharedSheetUrlFromQuery();
     if (!sharedUrl) return;
     setSheetsConfig((prev) => {
@@ -202,6 +212,13 @@ export default function App() {
   const handleConnectSheets = async (webAppUrl: string, pin: string) => {
     if (!webAppUrl.startsWith('https://')) {
       showToast('https:// 로 시작하는 Apps Script 웹앱 URL을 입력해 주세요.', 'err');
+      return;
+    }
+    if (!webAppUrl.includes('script.google.com/macros/s/')) {
+      showToast(
+        '로그인 주소가 아닌 script.google.com/macros/s/.../exec 웹앱 주소를 입력해 주세요.',
+        'err',
+      );
       return;
     }
     setSyncing(true);
