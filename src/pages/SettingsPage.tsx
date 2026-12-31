@@ -42,6 +42,7 @@ interface SettingsPageProps {
   onSyncSupabase: () => Promise<void>;
   onDisconnectSupabase: () => Promise<void>;
   onCopySupabaseShareLink: () => Promise<void>;
+  onMigrateFromSheets: () => Promise<void>;
   onChangeSyncMode: (next: SheetSyncMode) => void;
   onFlushPending: () => Promise<void>;
   onConnectSheets: (webAppUrl: string, pin: string) => Promise<void>;
@@ -73,6 +74,7 @@ export function SettingsPage({
   onSyncSupabase,
   onDisconnectSupabase,
   onCopySupabaseShareLink,
+  onMigrateFromSheets,
   onChangeSyncMode,
   onFlushPending,
   onConnectSheets,
@@ -88,6 +90,7 @@ export function SettingsPage({
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmMigrate, setConfirmMigrate] = useState(false);
 
   const [sbUrl, setSbUrl] = useState(supabaseConfig.projectUrl);
   const [sbKey, setSbKey] = useState(supabaseConfig.anonKey);
@@ -359,6 +362,45 @@ export function SettingsPage({
                 <Copy className="w-3.5 h-3.5" />
                 <span>배우자(와이프)용 Supabase 링크 복사</span>
               </button>
+              {sheetsConfig.webAppUrl && (
+                !confirmMigrate ? (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => setConfirmMigrate(true)}
+                    className="w-full py-2.5 rounded-xl bg-[#34c759]/12 text-[#248a3d] dark:text-[#30d158] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>연결된 Google 시트 데이터 가져오기 (1회 이관)</span>
+                  </button>
+                ) : (
+                  <div className="p-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] space-y-2">
+                    <div className="text-[11px] font-medium text-[#1c1c1e] dark:text-[#f2f2f7] leading-relaxed">
+                      저장된 Google 시트(원장·기초잔액·월정산)를 Supabase DB로 가져옵니다. (기존 Google 시트는 수정하지 않습니다)
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmMigrate(false)}
+                        className="flex-1 py-1.5 rounded-lg bg-white dark:bg-[#1c1c1e] text-[#636366] dark:text-[#98989d] text-[11px] font-semibold cursor-pointer"
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncing}
+                        onClick={() => {
+                          setConfirmMigrate(false);
+                          void onMigrateFromSheets();
+                        }}
+                        className="flex-1 py-1.5 rounded-lg bg-[#34c759] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {syncing ? '이관 중...' : '가져오기 실행'}
+                      </button>
+                    </div>
+                  </div>
+                )
+              )}
               <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
                 ※ 공유 링크에는 이메일·비밀번호가 포함되지 않습니다.{' '}
                 {supabaseConfig.sessionOnly

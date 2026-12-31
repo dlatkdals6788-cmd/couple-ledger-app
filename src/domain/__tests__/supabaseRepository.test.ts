@@ -168,4 +168,61 @@ describe('SupabaseRepository 매핑 및 CRUD 검증', () => {
     const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
     await expect(repo.resetToSeed()).rejects.toThrow('허용하지 않습니다');
   });
+
+  it('이관(importFromSnapshot) 시 미완성 0원 행은 제외하고 기초잔액·월정산·유효 원장을 중복 없이 적재한다', async () => {
+    const { client, tables } = createMockClient();
+    const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
+
+    const res = await repo.importFromSnapshot({
+      openingBalances: [
+        { year: 2025, month: 10, code: 'A', amount: 120000 },
+        { year: 2025, month: 10, code: 'A', amount: 150000 }, // 동일 키 중복 -> 마지막 값만 1건
+      ],
+      entries: [
+        {
+          id: 'imp-1',
+          year: 2027,
+          month: 1,
+          day: 1,
+          code: 'A',
+          deposit: 50000,
+          withdraw: 0,
+          desc: '이관 테스트 입금',
+          memo: '',
+          sortKey: '0101A',
+          transferGroupId: '',
+        },
+        {
+          id: 'imp-zero',
+          year: 2027,
+          month: 1,
+          day: 1,
+          code: 'B',
+          deposit: 0,
+          withdraw: 0,
+          desc: '미완성 행',
+          memo: '',
+          sortKey: '0101B',
+          transferGroupId: '',
+        },
+      ],
+      pcMonthlyPlans: [
+        {
+          year: 2027,
+          month: 2,
+          sangmin: [{ label: '월급', amount: 1000000 }],
+          eunji: [{ label: '카드', amount: -200000 }],
+        },
+      ],
+    });
+
+    expect(res).toEqual({
+      entriesCount: 1,
+      openingCount: 1,
+      planCount: 2,
+      skippedCount: 1,
+    });
+    expect(tables.tb_journal.some((r) => r.id === 'imp-zero')).toBe(false);
+    expect(tables.tb_journal.some((r) => r.id === 'imp-1')).toBe(true);
+  });
 });

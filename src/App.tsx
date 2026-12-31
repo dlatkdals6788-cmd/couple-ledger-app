@@ -565,6 +565,40 @@ export default function App() {
     }
   };
 
+  const handleMigrateSheetsToSupabase = async () => {
+    if (!supabaseConfig.enabled || !(activeRepository instanceof SupabaseRepository)) {
+      showToast('먼저 Supabase DB에 로그인해 주세요.', 'err');
+      return;
+    }
+    if (!sheetsConfig.webAppUrl) {
+      showToast('아래 Google 시트 연동 칸에 웹앱 URL과 암호를 먼저 입력해 주세요.', 'err');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const sheetsRepo = new GoogleSheetsRepository({
+        webAppUrl: sheetsConfig.webAppUrl,
+        pin: sheetsConfig.pin,
+      });
+      const snapshot = await sheetsRepo.loadAllSnapshot();
+      const result = await activeRepository.importFromSnapshot(snapshot);
+      await loadFromRepository(activeRepository, false);
+      const skipNote = result.skippedCount > 0 ? ` (미완성 ${result.skippedCount}건 제외)` : '';
+      showToast(
+        `이관 완료! 원장 ${result.entriesCount}건 · 기초잔액 ${result.openingCount}건 · 월정산 ${result.planCount}건${skipNote}`,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `데이터 이관 실패: ${err.message}`
+          : 'Google 시트 → Supabase 이관 중 오류가 발생했습니다.',
+        'err',
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const handleCopyShareLink = async () => {
     if (!sheetsConfig.webAppUrl) return;
     const shareUrl = buildSpouseShareLink(sheetsConfig.webAppUrl);
@@ -1115,6 +1149,7 @@ export default function App() {
               onSyncSupabase={handleSyncSupabase}
               onDisconnectSupabase={handleDisconnectSupabase}
               onCopySupabaseShareLink={handleCopySupabaseShareLink}
+              onMigrateFromSheets={handleMigrateSheetsToSupabase}
               onChangeSyncMode={handleChangeSyncMode}
               onFlushPending={() => flushOutbox({ showSuccessToast: true })}
               onConnectSheets={handleConnectSheets}

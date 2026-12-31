@@ -313,6 +313,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
       exportedAt: new Date().toISOString(),
       entries: data.entries ?? [],
       pcMonthlyPlans: data.pcMonthlyPlans ?? [],
+      openingBalances: data.openingBalances ?? [],
     };
   }
 

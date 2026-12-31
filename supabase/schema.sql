@@ -322,6 +322,22 @@ from public.tb_monthly_plan
 group by year, month, owner
 order by year desc, month desc, owner;
 
+-- ----------------------------------------------------------------------------
+-- 9. authenticated 역할 기본 권한 부여 (실제 접근 제어는 RLS + tb_allowed_users)
+-- ----------------------------------------------------------------------------
+grant usage on schema public to authenticated;
+grant select on public.tb_allowed_users to authenticated;
+grant select, insert, update, delete on public.tb_account to authenticated;
+grant select, insert, update, delete on public.tb_opening to authenticated;
+grant select, insert, update, delete on public.tb_journal to authenticated;
+grant select, insert, update, delete on public.tb_monthly_plan to authenticated;
+grant select, insert, update, delete on public.tb_setting to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant select on public.vw_account_balance to authenticated;
+grant select on public.vw_monthly_summary to authenticated;
+grant select on public.vw_monthly_plan_summary to authenticated;
+notify pgrst, 'reload schema';
+
 -- ============================================================================
 -- [실행 후 별도 1회 작업] 부부 이메일 2건을 SQL Editor에서 직접 등록하세요.
 --   insert into public.tb_allowed_users (email, display_name, role)

@@ -435,66 +435,124 @@ export class SupabaseRepository implements LedgerRepository {
     };
   }
 
-  async importBackup(payload: LedgerBackupPayload): Promise<void> {
+  async importFromSnapshot(snapshot: {
+    codeMaster?: readonly CodeMasterItem[];
+    entries: readonly JournalEntry[];
+    pcMonthlyPlans: readonly PcMonthlySettlementPlan[];
+    openingBalances?: readonly OpeningBalanceItem[];
+  }): Promise<{ entriesCount: number; openingCount: number; planCount: number; skippedCount: number }> {
     const email = (await this.getSessionUserEmail()) ?? '';
-    if (payload.openingBalances && payload.openingBalances.length > 0) {
-      const openingRows = payload.openingBalances.map((o) => ({
+
+    // 1) 혹시 시트에 추가된 신규 통장 코드가 있으면 먼저 등록 (FK 에러 방지)
+    if (snapshot.codeMaster && snapshot.codeMaster.length > 0) {
+      const accountRows = snapshot.codeMaster.map((c) => ({
+        code: c.code,
+        name: c.name,
+        group_name: c.group,
+        memo: c.memo ?? '',
+        active_yn: c.active ? 'Y' : 'N',
+        sort_order: c.sortOrder || 1,
+      }));
+      const { error } = await this.client
+        .from('tb_account')
+        .upsert(accountRows, { onConflict: 'code', ignoreDuplicates: true });
+      if (error) throw translateSupabaseError(error);
+    }
+
+    // 2) 기초잔액 중복 키 제거 후 반영
+    const openingMap = new Map<
+      string,
+      { account_code: string; base_year: number; base_month: number; opening_amount: number; note: string }
+    >();
+    for (const o of snapshot.openingBalances ?? []) {
+      const key = `${o.code}-${o.year}-${o.month}`;
+      openingMap.set(key, {
         account_code: o.code,
         base_year: o.year,
         base_month: o.month,
-        opening_amount: o.amount,
-        note: 'JSON 백업 복원',
-      }));
+        opening_amount: Math.round(o.amount),
+        note: 'Google 시트 이관/복원',
+      });
+    }
+    const openingRows = Array.from(openingMap.values());
+    if (openingRows.length > 0) {
       const { error } = await this.client
         .from('tb_opening')
         .upsert(openingRows, { onConflict: 'account_code,base_year,base_month' });
       if (error) throw translateSupabaseError(error);
     }
 
-    if (payload.entries.length > 0) {
-      const chunkSize = 200;
-      for (let i = 0; i < payload.entries.length; i += chunkSize) {
-        const chunk = payload.entries.slice(i, i + chunkSize).map((e) => toJournalRow(e, email));
-        const { error } = await this.client
-          .from('tb_journal')
-          .upsert(chunk, { onConflict: 'id' });
-        if (error) throw translateSupabaseError(error);
+    // 3) 원장: 입/출금 한쪽이 양수인 유효한 행만 선별(미완성 테스트 행 자동 제외)
+    let skippedCount = 0;
+    const validEntries: JournalEntry[] = [];
+    for (const e of snapshot.entries) {
+      const dep = Math.max(0, Math.round(Number(e.deposit) || 0));
+      const wdr = Math.max(0, Math.round(Number(e.withdraw) || 0));
+      const isOneSided = (dep > 0 && wdr === 0) || (wdr > 0 && dep === 0);
+      if (!isOneSided) {
+        skippedCount += 1;
+        continue;
       }
+      validEntries.push({ ...e, deposit: dep, withdraw: wdr });
     }
 
-    if (payload.pcMonthlyPlans.length > 0) {
-      const planRows: SupabaseMonthlyPlanRow[] = [];
-      for (const plan of payload.pcMonthlyPlans) {
-        plan.sangmin.forEach((item, idx) => {
-          planRows.push({
-            year: plan.year,
-            month: plan.month,
-            owner: '상민',
-            item_name: item.label,
-            sign: item.amount >= 0 ? 'IN' : 'OUT',
-            amount: Math.abs(item.amount),
-            sort_order: idx + 1,
-          });
-        });
-        plan.eunji.forEach((item, idx) => {
-          planRows.push({
-            year: plan.year,
-            month: plan.month,
-            owner: '은지',
-            item_name: item.label,
-            sign: item.amount >= 0 ? 'IN' : 'OUT',
-            amount: Math.abs(item.amount),
-            sort_order: idx + 1,
-          });
-        });
-      }
-      if (planRows.length > 0) {
-        const { error } = await this.client
-          .from('tb_monthly_plan')
-          .upsert(planRows, { onConflict: 'year,month,owner,item_name' });
-        if (error) throw translateSupabaseError(error);
-      }
+    const chunkSize = 200;
+    for (let i = 0; i < validEntries.length; i += chunkSize) {
+      const chunk = validEntries.slice(i, i + chunkSize).map((e) => toJournalRow(e, email));
+      const { error } = await this.client
+        .from('tb_journal')
+        .upsert(chunk, { onConflict: 'id' });
+      if (error) throw translateSupabaseError(error);
     }
+
+    // 4) 월 정산 계획 중복 키 제거 후 반영
+    const planMap = new Map<string, SupabaseMonthlyPlanRow>();
+    for (const plan of snapshot.pcMonthlyPlans) {
+      plan.sangmin.forEach((item, idx) => {
+        if (!item.label.trim()) return;
+        const row: SupabaseMonthlyPlanRow = {
+          year: plan.year,
+          month: plan.month,
+          owner: '상민',
+          item_name: item.label.trim(),
+          sign: item.amount >= 0 ? 'IN' : 'OUT',
+          amount: Math.abs(Math.round(item.amount)),
+          sort_order: idx + 1,
+        };
+        planMap.set(`${row.year}-${row.month}-${row.owner}-${row.item_name}`, row);
+      });
+      plan.eunji.forEach((item, idx) => {
+        if (!item.label.trim()) return;
+        const row: SupabaseMonthlyPlanRow = {
+          year: plan.year,
+          month: plan.month,
+          owner: '은지',
+          item_name: item.label.trim(),
+          sign: item.amount >= 0 ? 'IN' : 'OUT',
+          amount: Math.abs(Math.round(item.amount)),
+          sort_order: idx + 1,
+        };
+        planMap.set(`${row.year}-${row.month}-${row.owner}-${row.item_name}`, row);
+      });
+    }
+    const planRows = Array.from(planMap.values());
+    if (planRows.length > 0) {
+      const { error } = await this.client
+        .from('tb_monthly_plan')
+        .upsert(planRows, { onConflict: 'year,month,owner,item_name' });
+      if (error) throw translateSupabaseError(error);
+    }
+
+    return {
+      entriesCount: validEntries.length,
+      openingCount: openingRows.length,
+      planCount: planRows.length,
+      skippedCount,
+    };
+  }
+
+  async importBackup(payload: LedgerBackupPayload): Promise<void> {
+    await this.importFromSnapshot(payload);
   }
 
   async appendImportedEntries(entries: JournalEntry[]): Promise<JournalEntry[]> {

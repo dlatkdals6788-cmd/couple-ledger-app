@@ -34,8 +34,8 @@ export function parseAndValidateBackupJson(rawText: string): LedgerBackupPayload
     const withdraw = Math.max(0, Math.round(Number(r.withdraw) || 0));
     const desc = String(r.desc ?? '').trim();
 
-    if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1 || day > 31 || !code || !desc) {
-      throw new Error(`${idx + 1}번째 거래에 필수 항목(날짜/코드/내용)이 누락되었습니다.`);
+    if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1 || day > 31 || !code) {
+      throw new Error(`${idx + 1}번째 거래에 필수 항목(날짜/코드)이 누락되었습니다.`);
     }
 
     return {
@@ -53,10 +53,23 @@ export function parseAndValidateBackupJson(rawText: string): LedgerBackupPayload
     };
   });
 
+  const normalizedOpenings = Array.isArray(obj.openingBalances)
+    ? obj.openingBalances
+        .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object'))
+        .map((o) => ({
+          year: Number(o.year) || 2025,
+          month: Math.min(12, Math.max(1, Number(o.month) || 1)),
+          code: String(o.code ?? '').trim(),
+          amount: Math.round(Number(o.amount) || 0),
+        }))
+        .filter((o) => Boolean(o.code))
+    : undefined;
+
   return {
     schemaVersion: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     entries: normalizedEntries,
     pcMonthlyPlans: Array.isArray(obj.pcMonthlyPlans) ? obj.pcMonthlyPlans : [],
+    openingBalances: normalizedOpenings,
   };
 }
