@@ -254,6 +254,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
           type: op.type,
           entryId: 'entryId' in op ? op.entryId ?? '' : '',
           transferGroupId: 'transferGroupId' in op ? op.transferGroupId ?? '' : '',
+          matchEntries: 'matchEntries' in op ? op.matchEntries ?? [] : [],
           entries: 'entries' in op ? op.entries : [],
         })),
       });
@@ -279,6 +280,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
         action: 'updateByGroupOrId',
         entryId: op.entryId ?? '',
         transferGroupId: op.transferGroupId ?? '',
+        matchEntries: op.matchEntries ?? [],
         entries: op.entries,
       });
     }
@@ -286,6 +288,7 @@ export class GoogleSheetsRepository implements LedgerRepository {
       action: 'deleteByGroupOrId',
       entryId: op.entryId ?? '',
       transferGroupId: op.transferGroupId ?? '',
+      matchEntries: op.matchEntries ?? [],
     });
   }
 

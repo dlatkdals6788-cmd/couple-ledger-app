@@ -60,20 +60,32 @@ export function AssetsPage({
     [accountBalances],
   );
 
+  const activeAccounts = useMemo(
+    () => accountBalances.filter((item) => item.account.active !== false),
+    [accountBalances],
+  );
+
+  const groupNames = useMemo(() => {
+    const dynamic = activeAccounts.map((i) => i.account.group);
+    return Array.from(new Set([...GROUPS, ...dynamic])).filter((g) =>
+      activeAccounts.some((i) => i.account.group === g),
+    );
+  }, [activeAccounts]);
+
   if (!selectedCode) {
     return (
       <div className="p-3.5 space-y-3">
         <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] p-3.5 text-center shadow-2xs">
           <div className="text-xs text-[#8e8e93] dark:text-[#98989d]">
-            총 잔액 ({year}년 {month}월 기준 · A~F 누적)
+            총 잔액 ({year}년 {month}월 기준 · 전체 계좌 누적)
           </div>
           <div className="text-xl font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
             {formatKrw(totalBalance)}
           </div>
         </div>
 
-        {GROUPS.map((groupName) => {
-          const items = accountBalances.filter((i) => i.account.group === groupName);
+        {groupNames.map((groupName) => {
+          const items = activeAccounts.filter((i) => i.account.group === groupName);
           const groupSum = items.reduce((s, i) => s + i.balance, 0);
 
           return (

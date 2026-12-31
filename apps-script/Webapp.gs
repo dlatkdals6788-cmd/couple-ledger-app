@@ -1,23 +1,22 @@
 /**
  * 우리집 공동 가계부 — 모바일 앱 연동 전용 스크립트 (Webapp.gs)
  *
+ * [설계 특징]
+ * - 시트에 앱 전용 숨은 열(행ID, 묶음ID)을 전혀 추가하지 않습니다!
+ *   기존 A~J열 구조 그대로 깔끔하게 읽고/쓰고/수정/삭제합니다.
+ * - 이체(2줄)는 같은 날짜·같은 금액의 출금/입금 쌍을 자동 인식합니다.
+ * - PC 입력 보호 안전장치: PC에서 아직 입력 중인 미완성 행(금액/날짜 미입력)이 있으면
+ *   자동 정렬을 잠시 보류해 입력 중 줄이 움직이지 않게 보호합니다.
+ *
  * [설치 위치]
  * - Google 시트 상단 메뉴 [확장 프로그램 → Apps Script]에서
  *   기존 Code.gs(autoSortByJ)는 그대로 두고, 새 파일 `Webapp`에 이 코드를 붙여넣으세요.
- *
- * [지원 시트 구조 (자동 판별)]
- * 1) 실제 가계부 / 가계부의 사본:
- *    - 2행 헤더, 3행부터 데이터, A열 여백
- *    - B=유형, C=월, D=일, E=입금, F=출금, G=내역, H=비고, I=유형구분(수식), J=정렬기준(수식), K=행ID, L=묶음ID
- * 2) 테스트 전용 시트(가계부_사본_테스트):
- *    - 1행 헤더, 2행부터 데이터, A열부터 시작
- *
- * [보안 규칙]
- * - 접속 암호(LEDGER_PIN)는 코드에 적지 말고, Apps Script [프로젝트 설정 → 스크립트 속성]에 저장하세요.
  */
 
 const CODE_MASTER_SHEET = '코드마스터';
 const SUPPORTED_YEARS = [2025, 2026, 2027];
+/** true: 앱 동기화 후 PC 입력 중인 줄이 없을 때만 J열 자동 정렬 / false: CLEAR 버튼으로만 수동 정렬 */
+const AUTO_SORT_ON_SYNC = true;
 
 const DEFAULT_CODE_MASTER = [
   { code: 'A', name: '저금통장', group: '공동 통장', memo: '토스(TOGETHER)', active: true, sortOrder: 1 },
@@ -63,10 +62,10 @@ function doPost(e) {
         if (op.type === 'addEntries') {
           appendEntries_(op.entries || [], touchedYears);
         } else if (op.type === 'updateByGroupOrId') {
-          deleteByGroupOrId_(op.entryId || '', op.transferGroupId || '', touchedYears);
+          deleteMatchedRows_(op.entryId || '', op.transferGroupId || '', op.matchEntries || [], touchedYears);
           appendEntries_(op.entries || [], touchedYears);
         } else if (op.type === 'deleteByGroupOrId') {
-          deleteByGroupOrId_(op.entryId || '', op.transferGroupId || '', touchedYears);
+          deleteMatchedRows_(op.entryId || '', op.transferGroupId || '', op.matchEntries || [], touchedYears);
         }
       });
       sortTouchedSheets_(touchedYears);
@@ -78,13 +77,13 @@ function doPost(e) {
       return jsonResponse_({ ok: true, entries: readAllEntries_() });
     }
     if (action === 'updateByGroupOrId') {
-      deleteByGroupOrId_(body.entryId || '', body.transferGroupId || '', touchedYears);
+      deleteMatchedRows_(body.entryId || '', body.transferGroupId || '', body.matchEntries || [], touchedYears);
       appendEntries_(body.entries || [], touchedYears);
       sortTouchedSheets_(touchedYears);
       return jsonResponse_({ ok: true, entries: readAllEntries_() });
     }
     if (action === 'deleteByGroupOrId') {
-      deleteByGroupOrId_(body.entryId || '', body.transferGroupId || '', touchedYears);
+      deleteMatchedRows_(body.entryId || '', body.transferGroupId || '', body.matchEntries || [], touchedYears);
       sortTouchedSheets_(touchedYears);
       return jsonResponse_({ ok: true, entries: readAllEntries_() });
     }
@@ -125,11 +124,6 @@ function pad2_(n) {
   return String(Number(n) || 1).padStart(2, '0');
 }
 
-/**
- * 사용일지 시트 레이아웃 자동 판별
- * - 실제 가계부: headerRow=2, startRow=3, colOffset=1 (A열 빈 여백, B열부터 유형)
- * - 테스트 시트: headerRow=1, startRow=2, colOffset=0 (A열부터 유형)
- */
 function detectLayout_(rows) {
   const row1 = rows[0] || [];
   const row2 = rows[1] || [];
@@ -141,9 +135,6 @@ function detectLayout_(rows) {
   return { headerRow: 1, startRow: 2, colOffset: 0, isSixCol: isSixCol };
 }
 
-/**
- * [코드마스터] 탭 읽기 (탭이 아직 없으면 기본 A~F 매핑 사용)
- */
 function readCodeMaster_() {
   const ss = getTargetSpreadsheet_();
   const sheet = ss.getSheetByName(CODE_MASTER_SHEET);
@@ -165,9 +156,78 @@ function readCodeMaster_() {
   return list.length > 0 ? list : DEFAULT_CODE_MASTER;
 }
 
+function parseRowEntry_(r, rowIdx, year, layout, codeByName) {
+  const o = layout.colOffset;
+  const typeName = String(r[o + 0] || '').trim();
+  const desc = String(r[o + 5] || '').trim();
+  if (!typeName && !desc) return null;
+
+  let month = 1;
+  if (layout.isSixCol) {
+    const ymDigits = String(r[o + 1] || '').replace(/\D/g, '');
+    month = ymDigits.length >= 6 ? Number(ymDigits.slice(4, 6)) : Number(ymDigits) || 1;
+  } else {
+    month = Number(r[o + 1]) || 1;
+  }
+  const day = Number(r[o + 2]) || 1;
+  const deposit = Number(r[o + 3]) || 0;
+  const withdraw = Number(r[o + 4]) || 0;
+  const memo = layout.isSixCol ? '' : String(r[o + 6] || '').trim();
+  const explicitCode = layout.isSixCol ? '' : String(r[o + 7] || '').trim();
+  const code = codeByName[typeName] || explicitCode || 'A';
+  const sortKey =
+    (!layout.isSixCol && r[o + 8] ? String(r[o + 8]).trim() : '') ||
+    pad2_(month) + pad2_(day) + code;
+
+  return {
+    id: year + '-row-' + (rowIdx + 1),
+    year: year,
+    month: month,
+    day: day,
+    code: code,
+    deposit: deposit,
+    withdraw: withdraw,
+    desc: desc,
+    memo: memo,
+    sortKey: sortKey,
+    transferGroupId: '',
+  };
+}
+
 /**
- * YYYY사용일지 탭 읽기 (2025 6열 / 2026~2027 9열 + 행ID/묶음ID 지원)
+ * 별도의 숨은 묶음ID 열 없이도 같은 날짜·같은 금액·같은 내역(또는 비고 '이체')의
+ * 출금/입금 쌍을 자동 인식하여 앱에서 내부 이체(이중 집계 방지)로 묶어줍니다.
  */
+function linkTransferPairs_(entries) {
+  const used = {};
+  let pairSeq = 1;
+  for (let i = 0; i < entries.length; i++) {
+    if (used[i]) continue;
+    const a = entries[i];
+    if (!(a.withdraw > 0 && a.deposit === 0)) continue;
+
+    for (let j = 0; j < entries.length; j++) {
+      if (i === j || used[j]) continue;
+      const b = entries[j];
+      if (b.year !== a.year || b.month !== a.month || b.day !== a.day) continue;
+      if (b.code === a.code) continue;
+      if (!(b.deposit === a.withdraw && b.withdraw === 0)) continue;
+
+      const sameDesc = Boolean(a.desc && a.desc === b.desc);
+      const bothMemoTransfer =
+        a.memo.indexOf('이체') !== -1 && b.memo.indexOf('이체') !== -1;
+      if (sameDesc || bothMemoTransfer) {
+        const grp = 'tr-auto-' + pairSeq++;
+        a.transferGroupId = grp;
+        b.transferGroupId = grp;
+        used[i] = true;
+        used[j] = true;
+        break;
+      }
+    }
+  }
+}
+
 function readAllEntries_() {
   const ss = getTargetSpreadsheet_();
   const codeMaster = readCodeMaster_();
@@ -184,56 +244,16 @@ function readAllEntries_() {
     if (rows.length < 2) return;
 
     const layout = detectLayout_(rows);
-    const o = layout.colOffset;
-    const idIdx = layout.isSixCol ? o + 6 : o + 9;
-    const groupIdx = layout.isSixCol ? o + 7 : o + 10;
-
     for (let i = layout.startRow - 1; i < rows.length; i++) {
-      const r = rows[i];
-      const typeName = String(r[o + 0] || '').trim();
-      const desc = String(r[o + 5] || '').trim();
-      if (!typeName && !desc) continue;
-
-      let month = 1;
-      if (layout.isSixCol) {
-        const ymDigits = String(r[o + 1] || '').replace(/\D/g, '');
-        month = ymDigits.length >= 6 ? Number(ymDigits.slice(4, 6)) : Number(ymDigits) || 1;
-      } else {
-        month = Number(r[o + 1]) || 1;
-      }
-      const day = Number(r[o + 2]) || 1;
-      const deposit = Number(r[o + 3]) || 0;
-      const withdraw = Number(r[o + 4]) || 0;
-      const memo = layout.isSixCol ? '' : String(r[o + 6] || '').trim();
-      const explicitCode = layout.isSixCol ? '' : String(r[o + 7] || '').trim();
-      // 코드마스터 매핑(통장명->코드)을 최우선 적용하여 2026 적금/투자(E/F)가 오분류되지 않게 처리
-      const code = codeByName[typeName] || explicitCode || 'A';
-      const sortKey =
-        (!layout.isSixCol && r[o + 8] ? String(r[o + 8]).trim() : '') ||
-        pad2_(month) + pad2_(day) + code;
-
-      all.push({
-        id: String((idIdx < r.length && r[idIdx]) || year + '-row-' + (i + 1)),
-        year: year,
-        month: month,
-        day: day,
-        code: code,
-        deposit: deposit,
-        withdraw: withdraw,
-        desc: desc,
-        memo: memo,
-        sortKey: sortKey,
-        transferGroupId: String((groupIdx < r.length && r[groupIdx]) || ''),
-      });
+      const item = parseRowEntry_(rows[i], i, year, layout, codeByName);
+      if (item) all.push(item);
     }
   });
+
+  linkTransferPairs_(all);
   return all;
 }
 
-/**
- * YYYY 시트 월 정산 영역(B3~P15) 읽기 전용 조회
- * - 2025/2026/2027 연도마다 컬럼 개수가 달라도 '상민 남은돈', '은지 남은돈' 헤더 기준으로 자동 분리
- */
 function readAllPcPlans_() {
   const ss = getTargetSpreadsheet_();
   const plans = [];
@@ -284,12 +304,7 @@ function readAllPcPlans_() {
       }
 
       if (hasAnyValue) {
-        plans.push({
-          year: year,
-          month: month,
-          sangmin: sangmin,
-          eunji: eunji,
-        });
+        plans.push({ year: year, month: month, sangmin: sangmin, eunji: eunji });
       }
     }
   });
@@ -297,11 +312,7 @@ function readAllPcPlans_() {
   return plans;
 }
 
-/**
- * 실제 거래가 들어있는 마지막 행 번호(1-based) 찾기
- * - 미리 수식이 채워진 빈 행 아래가 아니라, 실제 데이터가 끝나는 바로 다음 행에 추가하기 위함
- */
-function findLastDataRow_(sheet, rows, layout) {
+function findLastDataRow_(rows, layout) {
   const o = layout.colOffset;
   let lastDataRow = layout.startRow - 1;
   for (let i = layout.startRow - 1; i < rows.length; i++) {
@@ -313,6 +324,28 @@ function findLastDataRow_(sheet, rows, layout) {
     }
   }
   return lastDataRow;
+}
+
+/**
+ * PC에서 아직 입력 중인 미완성 행(유형·내역은 적었는데 날짜나 금액이 비어 있는 줄)이 있는지 확인
+ */
+function hasIncompletePcRow_(rows, layout, lastDataRow) {
+  const o = layout.colOffset;
+  for (let i = layout.startRow - 1; i < lastDataRow; i++) {
+    const r = rows[i];
+    const bVal = String(r[o + 0] || '').trim();
+    const gVal = String(r[o + 5] || '').trim();
+    if (bVal === '' && gVal === '') continue;
+
+    const monthVal = String(r[o + 1] || '').trim();
+    const dayVal = String(r[o + 2] || '').trim();
+    const depVal = Number(r[o + 3]) || 0;
+    const wdrVal = Number(r[o + 4]) || 0;
+    if (!monthVal || !dayVal || (depVal === 0 && wdrVal === 0)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function appendEntries_(entries, touchedYears) {
@@ -341,19 +374,9 @@ function appendEntries_(entries, touchedYears) {
     const rows = sheet.getDataRange().getValues();
     const layout = detectLayout_(rows);
     const o = layout.colOffset;
-    const startCol1 = o + 1; // 1-based: B열이면 2
-    const targetStartRow = findLastDataRow_(sheet, rows, layout) + 1;
+    const startCol1 = o + 1;
+    const targetStartRow = findLastDataRow_(rows, layout) + 1;
     const list = groupedByYear[yearKey];
-
-    // 행ID/묶음ID 헤더가 없으면 자동 추가
-    if (!layout.isSixCol) {
-      const idCol1 = o + 10; // K열(11)
-      const grpCol1 = o + 11; // L열(12)
-      const headerCellId = sheet.getRange(layout.headerRow, idCol1);
-      if (!String(headerCellId.getValue() || '').trim()) headerCellId.setValue('행ID');
-      const headerCellGrp = sheet.getRange(layout.headerRow, grpCol1);
-      if (!String(headerCellGrp.getValue() || '').trim()) headerCellGrp.setValue('묶음ID');
-    }
 
     if (layout.isSixCol) {
       const mainRows = list.map(function (entry) {
@@ -367,14 +390,10 @@ function appendEntries_(entries, touchedYears) {
         ];
       });
       sheet.getRange(targetStartRow, startCol1, mainRows.length, 6).setValues(mainRows);
-      const idRows = list.map(function (entry) {
-        return [entry.id || '', entry.transferGroupId || ''];
-      });
-      sheet.getRange(targetStartRow, startCol1 + 6, idRows.length, 2).setValues(idRows);
       return;
     }
 
-    // 1) B~H(7개 열) 기록 + 월/일 두 자리 텍스트("01") 형식 유지
+    // B~H(7개 열)만 깔끔하게 기록하고, 시트의 기존 I~J 수식은 그대로 유지
     const mainRows = list.map(function (entry) {
       return [
         nameByCode[entry.code] || entry.code,
@@ -389,72 +408,88 @@ function appendEntries_(entries, touchedYears) {
     sheet.getRange(targetStartRow, startCol1 + 1, list.length, 2).setNumberFormat('@');
     sheet.getRange(targetStartRow, startCol1, list.length, 7).setValues(mainRows);
 
-    // 2) I~J열은 기존 시트 수식(=SWITCH / =INDEX / =CONCATENATE)이 있으면 보존, 비어 있을 때만 값 채움
+    // 871행 이후 등 수식이 비어 있는 행일 때만 코드/정렬기준 값 채움
     const ijRange = sheet.getRange(targetStartRow, startCol1 + 7, list.length, 2);
     const existingFormulas = ijRange.getFormulas();
     const existingValues = ijRange.getValues();
-    let needsFallbackWrite = false;
-    const ijOutput = list.map(function (entry, idx) {
-      const hasFormulaI = Boolean(existingFormulas[idx][0]);
-      const hasFormulaJ = Boolean(existingFormulas[idx][1]);
-      if (!hasFormulaI || !hasFormulaJ) needsFallbackWrite = true;
-      return [
-        hasFormulaI ? existingFormulas[idx][0] : entry.code,
-        hasFormulaJ ? existingFormulas[idx][1] : entry.sortKey || '',
-      ];
+    list.forEach(function (entry, idx) {
+      if (!existingFormulas[idx][0] && !existingValues[idx][0]) {
+        sheet.getRange(targetStartRow + idx, startCol1 + 7).setValue(entry.code);
+      }
+      if (!existingFormulas[idx][1] && !existingValues[idx][1]) {
+        sheet.getRange(targetStartRow + idx, startCol1 + 8).setValue(entry.sortKey || '');
+      }
     });
-    if (needsFallbackWrite) {
-      ijOutput.forEach(function (pair, idx) {
-        if (!existingFormulas[idx][0] && !existingValues[idx][0]) {
-          sheet.getRange(targetStartRow + idx, startCol1 + 7).setValue(pair[0]);
-        }
-        if (!existingFormulas[idx][1] && !existingValues[idx][1]) {
-          sheet.getRange(targetStartRow + idx, startCol1 + 8).setValue(pair[1]);
-        }
-      });
-    }
-
-    // 3) K~L열(행ID, 묶음ID) 기록
-    const idRows = list.map(function (entry) {
-      return [entry.id || '', entry.transferGroupId || ''];
-    });
-    sheet.getRange(targetStartRow, startCol1 + 9, list.length, 2).setValues(idRows);
   });
 }
 
-function deleteByGroupOrId_(entryId, transferGroupId, touchedYears) {
+function isSameEntryRow_(parsed, target) {
+  return (
+    parsed &&
+    parsed.month === Number(target.month) &&
+    parsed.day === Number(target.day) &&
+    parsed.code === String(target.code) &&
+    parsed.deposit === (Number(target.deposit) || 0) &&
+    parsed.withdraw === (Number(target.withdraw) || 0) &&
+    parsed.desc === String(target.desc || '').trim() &&
+    parsed.memo === String(target.memo || '').trim()
+  );
+}
+
+/**
+ * 시트 내용(날짜·통장·금액·내역·비고)으로 대상 행을 찾아 삭제 (ID 열 불필요)
+ */
+function deleteMatchedRows_(entryId, _transferGroupId, matchEntries, touchedYears) {
   const ss = getTargetSpreadsheet_();
+  const codeMaster = readCodeMaster_();
+  const codeByName = {};
+  codeMaster.forEach(function (c) {
+    codeByName[c.name] = c.code;
+  });
+
+  if (matchEntries && matchEntries.length > 0) {
+    matchEntries.forEach(function (target) {
+      const sheet = ss.getSheetByName(target.year + '사용일지');
+      if (!sheet) return;
+      const rows = sheet.getDataRange().getValues();
+      if (rows.length < 2) return;
+      const layout = detectLayout_(rows);
+
+      for (let i = rows.length - 1; i >= layout.startRow - 1; i--) {
+        const parsed = parseRowEntry_(rows[i], i, Number(target.year), layout, codeByName);
+        if (isSameEntryRow_(parsed, target)) {
+          sheet.deleteRow(i + 1);
+          if (touchedYears) touchedYears[String(target.year)] = true;
+          break;
+        }
+      }
+    });
+    return;
+  }
+
+  if (!entryId) return;
   SUPPORTED_YEARS.forEach(function (year) {
     const sheet = ss.getSheetByName(year + '사용일지');
     if (!sheet) return;
     const rows = sheet.getDataRange().getValues();
     if (rows.length < 2) return;
-
     const layout = detectLayout_(rows);
-    const o = layout.colOffset;
-    const idIdx = layout.isSixCol ? o + 6 : o + 9;
-    const groupIdx = layout.isSixCol ? o + 7 : o + 10;
 
     for (let i = rows.length - 1; i >= layout.startRow - 1; i--) {
-      const fallbackRowId = year + '-row-' + (i + 1);
-      const rowId = String((idIdx < rows[i].length && rows[i][idIdx]) || fallbackRowId);
-      const rowGroupId = String((groupIdx < rows[i].length && rows[i][groupIdx]) || '');
-      const matchGroup = transferGroupId && rowGroupId === transferGroupId;
-      const matchId = entryId && rowId === entryId;
-      if (matchGroup || matchId) {
+      if (year + '-row-' + (i + 1) === entryId) {
         sheet.deleteRow(i + 1);
         if (touchedYears) touchedYears[String(year)] = true;
+        break;
       }
     }
   });
 }
 
-/**
- * 웹앱에서 추가·수정·삭제 후에도 해당 연도 사용일지를 J열(정렬기준) 순으로 자동 정렬
- */
 function sortTouchedSheets_(touchedYears) {
+  if (!AUTO_SORT_ON_SYNC) return;
   const keys = Object.keys(touchedYears || {});
   if (keys.length === 0) return;
+
   SpreadsheetApp.flush();
   const ss = getTargetSpreadsheet_();
   keys.forEach(function (yearKey) {
@@ -465,13 +500,16 @@ function sortTouchedSheets_(touchedYears) {
     const layout = detectLayout_(rows);
     if (layout.isSixCol) return;
 
-    const lastDataRow = findLastDataRow_(sheet, rows, layout);
-    if (lastDataRow >= layout.startRow) {
-      const sortCol1 = layout.colOffset + 9; // J열(10) 또는 I열(9)
-      const colCount = Math.max(sheet.getLastColumn(), layout.colOffset + 11);
-      sheet
-        .getRange(layout.startRow, 1, lastDataRow - (layout.startRow - 1), colCount)
-        .sort({ column: sortCol1, ascending: true });
-    }
+    const lastDataRow = findLastDataRow_(rows, layout);
+    if (lastDataRow < layout.startRow) return;
+
+    // PC에서 미완성 행을 입력 중이라면 정렬을 보류해 작업 충돌 방지
+    if (hasIncompletePcRow_(rows, layout, lastDataRow)) return;
+
+    const sortCol1 = layout.colOffset + 9; // J열(10)
+    const colCount = Math.max(sheet.getLastColumn(), layout.colOffset + 9);
+    sheet
+      .getRange(layout.startRow, 1, lastDataRow - (layout.startRow - 1), colCount)
+      .sort({ column: sortCol1, ascending: true });
   });
 }

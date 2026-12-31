@@ -18,6 +18,7 @@ export type PendingSyncOp =
       type: 'updateByGroupOrId';
       entryId?: string;
       transferGroupId?: string;
+      matchEntries?: JournalEntry[];
       entries: JournalEntry[];
       createdAt: number;
     }
@@ -26,6 +27,7 @@ export type PendingSyncOp =
       type: 'deleteByGroupOrId';
       entryId?: string;
       transferGroupId?: string;
+      matchEntries?: JournalEntry[];
       createdAt: number;
     };
 
@@ -129,11 +131,13 @@ export function applyOpsToEntries(
 export function buildSyncOpFromDraft(
   draft: EntryDraft,
   target: JournalEntry | null,
+  counterpartEntry: JournalEntry | null = null,
 ): PendingSyncOp {
   const cleanDesc = draft.desc.trim();
   const cleanMemo = draft.memo.trim();
 
   if (target) {
+    const matchEntries = counterpartEntry ? [target, counterpartEntry] : [target];
     if (target.transferGroupId) {
       if (draft.mode !== 'transfer') {
         const single: JournalEntry = {
@@ -153,6 +157,7 @@ export function buildSyncOpFromDraft(
           opId: makeUniqueId('op'),
           type: 'updateByGroupOrId',
           transferGroupId: target.transferGroupId,
+          matchEntries,
           entries: [single],
           createdAt: Date.now(),
         };
@@ -162,6 +167,7 @@ export function buildSyncOpFromDraft(
         opId: makeUniqueId('op'),
         type: 'updateByGroupOrId',
         transferGroupId: target.transferGroupId,
+        matchEntries,
         entries: pair,
         createdAt: Date.now(),
       };
@@ -184,6 +190,7 @@ export function buildSyncOpFromDraft(
       opId: makeUniqueId('op'),
       type: 'updateByGroupOrId',
       entryId: target.id,
+      matchEntries,
       entries: [updated],
       createdAt: Date.now(),
     };
@@ -220,12 +227,16 @@ export function buildSyncOpFromDraft(
   };
 }
 
-export function buildDeleteSyncOp(target: JournalEntry): PendingSyncOp {
+export function buildDeleteSyncOp(
+  target: JournalEntry,
+  counterpartEntry: JournalEntry | null = null,
+): PendingSyncOp {
   return {
     opId: makeUniqueId('op'),
     type: 'deleteByGroupOrId',
     entryId: target.id,
     transferGroupId: target.transferGroupId || '',
+    matchEntries: counterpartEntry ? [target, counterpartEntry] : [target],
     createdAt: Date.now(),
   };
 }

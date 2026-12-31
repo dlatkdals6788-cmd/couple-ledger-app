@@ -446,7 +446,13 @@ export default function App() {
 
   const handleSaveEntry = async (draft: EntryDraft, target: JournalEntry | null) => {
     if (sheetsConfig.mode === 'sheets') {
-      const op = buildSyncOpFromDraft(draft, target);
+      const targetCounterpart =
+        target?.transferGroupId
+          ? entries.find(
+              (e) => e.transferGroupId === target.transferGroupId && e.id !== target.id,
+            ) ?? null
+          : null;
+      const op = buildSyncOpFromDraft(draft, target, targetCounterpart);
       setEntries((prev) => applyOpToEntries(prev, op));
       const nextQueue = updatePendingOps((prev) => [...prev, op]);
       setYear(draft.year);
@@ -488,7 +494,13 @@ export default function App() {
 
   const handleDeleteEntry = async (target: JournalEntry) => {
     if (sheetsConfig.mode === 'sheets') {
-      const op = buildDeleteSyncOp(target);
+      const targetCounterpart =
+        target.transferGroupId
+          ? entries.find(
+              (e) => e.transferGroupId === target.transferGroupId && e.id !== target.id,
+            ) ?? null
+          : null;
+      const op = buildDeleteSyncOp(target, targetCounterpart);
       setEntries((prev) => applyOpToEntries(prev, op));
       const nextQueue = updatePendingOps((prev) => [...prev, op]);
 
