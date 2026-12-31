@@ -126,10 +126,20 @@ export function EntryModal({
       setPickerYear(defaultYear);
       setPickerMonth(defaultMonth);
       setActivePicker('amount');
+      const enabledCodes = codeMaster.filter((c) => c.active !== false);
+      const fallbackCode = enabledCodes[0]?.code ?? codeMaster[0]?.code ?? 'C';
+      const preferredCode =
+        defaultAccountCode && enabledCodes.some((c) => c.code === defaultAccountCode)
+          ? defaultAccountCode
+          : fallbackCode;
+      const initialFrom = enabledCodes[0]?.code ?? codeMaster[0]?.code ?? 'A';
+      const initialTo =
+        enabledCodes[1]?.code ?? enabledCodes[0]?.code ?? codeMaster[1]?.code ?? initialFrom;
+
       setCalcExpr('');
-      setCode(defaultAccountCode ?? 'C');
-      setFromCode('A');
-      setToCode('B');
+      setCode(preferredCode);
+      setFromCode(initialFrom);
+      setToCode(initialTo);
       setDesc('');
       setMemo('');
     }
@@ -137,7 +147,9 @@ export function EntryModal({
 
   if (!open) return null;
 
-  const activeCodes = codeMaster.filter((c) => c.active || c.code === code || c.code === fromCode || c.code === toCode);
+  const activeCodes = codeMaster.filter(
+    (c) => c.active !== false || c.code === code || c.code === fromCode || c.code === toCode,
+  );
   const evaluatedAmount = evalCalcExpression(calcExpr);
 
   const handleCalcKey = (label: string, kind: string) => {

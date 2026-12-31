@@ -5,6 +5,7 @@
 @layer base {
   html,
   body {
+    overscroll-behavior-y: none;
     touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;

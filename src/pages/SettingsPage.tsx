@@ -76,7 +76,6 @@ export function SettingsPage({
   const [showPin, setShowPin] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [refreshPhase, setRefreshPhase] = useState<'idle' | 'running' | 'done'>('idle');
-  const [refreshProgress, setRefreshProgress] = useState(0);
 
   useEffect(() => {
     setUrlInput(sheetsConfig.webAppUrl);
@@ -311,7 +310,7 @@ export function SettingsPage({
       {/* 코드마스터 (읽기 전용) */}
       <section className="space-y-1.5">
         <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
-          <span>통장 코드마스터 (A~F)</span>
+          <span>통장 코드마스터</span>
           <span className="inline-flex items-center gap-1 text-[#8e8e93] dark:text-[#98989d]">
             <Lock className="w-3 h-3" />
             시트 원본 · 읽기 전용
@@ -350,13 +349,11 @@ export function SettingsPage({
               if (refreshPhase !== 'idle') return;
               void (async () => {
                 setRefreshPhase('running');
-                setRefreshProgress(20);
                 try {
                   if ('caches' in window) {
                     const keys = await caches.keys();
                     await Promise.all(keys.map((k) => caches.delete(k)));
                   }
-                  setRefreshProgress(55);
                   if ('serviceWorker' in navigator) {
                     const regs = await navigator.serviceWorker.getRegistrations();
                     await Promise.all(regs.map((r) => r.unregister()));
@@ -364,11 +361,8 @@ export function SettingsPage({
                 } catch {
                   // 캐시 정리 실패 시에도 강제 새로고침 진행
                 }
-                setRefreshProgress(85);
-                await new Promise((r) => window.setTimeout(r, 300));
-                setRefreshProgress(100);
                 setRefreshPhase('done');
-                await new Promise((r) => window.setTimeout(r, 500));
+                await new Promise((r) => window.setTimeout(r, 350));
                 const nextUrl = new URL(window.location.href);
                 nextUrl.searchParams.set('_r', String(Date.now()));
                 window.location.replace(nextUrl.toString());
@@ -397,32 +391,20 @@ export function SettingsPage({
                 <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
                   {refreshPhase === 'done'
                     ? '잠시 후 최신 버전으로 전환됩니다'
-                    : '최신 앱 화면과 데이터를 다시 불러옵니다'}
+                    : refreshPhase === 'running'
+                      ? '캐시 정리 및 최신 버전 확인 중'
+                      : '최신 앱 화면과 데이터를 다시 불러옵니다'}
                 </div>
               </div>
             </div>
             {refreshPhase === 'idle' ? (
               <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
             ) : (
-              <span className="text-xs font-bold tabular-nums text-[#007aff] dark:text-[#409cff]">
-                {refreshProgress}%
+              <span className="text-xs font-semibold text-[#007aff] dark:text-[#409cff]">
+                {refreshPhase === 'done' ? '완료' : '진행 중'}
               </span>
             )}
           </button>
-          {refreshPhase !== 'idle' && (
-            <div className="px-4 pb-3">
-              <div className="h-1.5 w-full rounded-full bg-[#e5e5ea] dark:bg-[#2c2c2e] overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    refreshPhase === 'done'
-                      ? 'bg-[#34c759]'
-                      : 'bg-[#007aff] dark:bg-[#0a84ff]'
-                  }`}
-                  style={{ width: `${refreshProgress}%` }}
-                />
-              </div>
-            </div>
-          )}
         </div>
       </section>
 

@@ -190,7 +190,12 @@ export default function App() {
           saveSheetsConnection(updated);
           return updated;
         });
-        if (options?.showSuccessToast) {
+        const deferred = activeRepository.lastSortDeferredYears;
+        if (deferred.length > 0) {
+          showToast(
+            `시트 저장 완료 (${deferred.join(', ')}년 시트에 PC 입력 중인 미완성 줄이 있어 정렬은 보류됨)`,
+          );
+        } else if (options?.showSuccessToast) {
           showToast(`Google 시트에 ${batch.length}건 동기화 완료!`);
         } else if (options?.showSilentToast) {
           showToast('시트 반영 완료');
@@ -215,7 +220,7 @@ export default function App() {
   );
 
   const loadFromRepository = useCallback(
-    async (repo: LedgerRepository, isSheets: boolean, options?: { silent?: boolean }) => {
+    async (repo: LedgerRepository, isSheets: boolean, options?: { silent?: boolean }): Promise<boolean> => {
       if (isSheets && !options?.silent) {
         const cached = loadCachedSheetsEntries();
         if (cached) {
@@ -262,6 +267,7 @@ export default function App() {
           setOpeningBalances([]);
           setPcPlans(plans);
         }
+        return true;
       } catch (err) {
         if (!options?.silent) {
           showToast(
@@ -271,6 +277,7 @@ export default function App() {
             'err',
           );
         }
+        return false;
       } finally {
         if (!options?.silent) setSyncing(false);
       }
@@ -444,8 +451,10 @@ export default function App() {
 
   const handleSyncSheets = async () => {
     if (sheetsConfig.mode !== 'sheets') return;
-    await loadFromRepository(activeRepository, true);
-    showToast('Google 시트에서 최신 내역을 불러왔습니다.');
+    const ok = await loadFromRepository(activeRepository, true);
+    if (ok) {
+      showToast('Google 시트에서 최신 내역을 불러왔습니다.');
+    }
   };
 
   const handleDisconnectSheets = async () => {

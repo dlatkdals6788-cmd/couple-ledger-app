@@ -14,9 +14,25 @@
  */
 
 const CODE_MASTER_SHEET = '코드마스터';
-const SUPPORTED_YEARS = [2025, 2026, 2027];
 /** true: 앱 동기화 후 PC 입력 중인 줄이 없을 때만 J열 자동 정렬 / false: CLEAR 버튼으로만 수동 정렬 */
 const AUTO_SORT_ON_SYNC = true;
+
+function getSupportedYears_(ss) {
+  const yearMap = {};
+  ss.getSheets().forEach(function (sheet) {
+    const m = sheet.getName().match(/^(\d{4})(?:사용일지)?$/);
+    if (m) {
+      yearMap[Number(m[1])] = true;
+    }
+  });
+  return Object.keys(yearMap)
+    .map(function (y) {
+      return Number(y);
+    })
+    .sort(function (a, b) {
+      return a - b;
+    });
+}
 
 const DEFAULT_CODE_MASTER = [
   { code: 'A', name: '저금통장', group: '공동 통장', memo: '토스(TOGETHER)', active: true, sortOrder: 1 },
@@ -69,24 +85,24 @@ function doPost(e) {
           deleteMatchedRows_(op.entryId || '', op.transferGroupId || '', op.matchEntries || [], touchedYears);
         }
       });
-      sortTouchedSheets_(touchedYears);
-      return jsonResponse_({ ok: true, entries: readAllEntries_() });
+      const sortDeferredYears = sortTouchedSheets_(touchedYears);
+      return jsonResponse_({ ok: true, entries: readAllEntries_(), sortDeferredYears: sortDeferredYears });
     }
     if (action === 'addEntries') {
       appendEntries_(body.entries || [], touchedYears);
-      sortTouchedSheets_(touchedYears);
-      return jsonResponse_({ ok: true, entries: readAllEntries_() });
+      const sortDeferredYears = sortTouchedSheets_(touchedYears);
+      return jsonResponse_({ ok: true, entries: readAllEntries_(), sortDeferredYears: sortDeferredYears });
     }
     if (action === 'updateByGroupOrId') {
       deleteMatchedRows_(body.entryId || '', body.transferGroupId || '', body.matchEntries || [], touchedYears);
       appendEntries_(body.entries || [], touchedYears);
-      sortTouchedSheets_(touchedYears);
-      return jsonResponse_({ ok: true, entries: readAllEntries_() });
+      const sortDeferredYears = sortTouchedSheets_(touchedYears);
+      return jsonResponse_({ ok: true, entries: readAllEntries_(), sortDeferredYears: sortDeferredYears });
     }
     if (action === 'deleteByGroupOrId') {
       deleteMatchedRows_(body.entryId || '', body.transferGroupId || '', body.matchEntries || [], touchedYears);
-      sortTouchedSheets_(touchedYears);
-      return jsonResponse_({ ok: true, entries: readAllEntries_() });
+      const sortDeferredYears = sortTouchedSheets_(touchedYears);
+      return jsonResponse_({ ok: true, entries: readAllEntries_(), sortDeferredYears: sortDeferredYears });
     }
     return jsonResponse_({ ok: false, error: '지원하지 않는 POST action입니다.' });
   } catch (err) {
@@ -98,7 +114,10 @@ function doPost(e) {
 
 function verifyPin_(providedPin) {
   const configuredPin = PropertiesService.getScriptProperties().getProperty('LEDGER_PIN');
-  if (configuredPin && String(providedPin || '') !== String(configuredPin)) {
+  if (!configuredPin || String(configuredPin).trim() === '') {
+    throw new Error('보안 설정(LEDGER_PIN)이 비어 있습니다. Apps Script 프로젝트 설정 > 스크립트 속성에 LEDGER_PIN을 등록해 주세요.');
+  }
+  if (String(providedPin || '') !== String(configuredPin)) {
     throw new Error('접속 암호(PIN)가 일치하지 않습니다.');
   }
 }
@@ -238,7 +257,7 @@ function readAllEntries_() {
   });
 
   const all = [];
-  SUPPORTED_YEARS.forEach(function (year) {
+  getSupportedYears_(ss).forEach(function (year) {
     const sheet = ss.getSheetByName(year + '사용일지');
     if (!sheet) return;
     const rows = sheet.getDataRange().getValues();
@@ -259,7 +278,7 @@ function readAllPcPlans_() {
   const ss = getTargetSpreadsheet_();
   const plans = [];
 
-  SUPPORTED_YEARS.forEach(function (year) {
+  getSupportedYears_(ss).forEach(function (year) {
     const sheet = ss.getSheetByName(String(year));
     if (!sheet) return;
     const block = sheet.getRange('B3:P15').getValues();
@@ -356,6 +375,7 @@ function readOpeningBalances_() {
           const openingAmount = val - (rowIn - rowOut);
           openings.push({ year: 2025, month: month, code: code, amount: openingAmount });
           seenCodes[code] = true;
+          break;
         }
       }
     }
@@ -543,7 +563,7 @@ function deleteMatchedRows_(entryId, _transferGroupId, matchEntries, touchedYear
   }
 
   if (!entryId) return;
-  SUPPORTED_YEARS.forEach(function (year) {
+  getSupportedYears_(ss).forEach(function (year) {
     const sheet = ss.getSheetByName(year + '사용일지');
     if (!sheet) return;
     const rows = sheet.getDataRange().getValues();
@@ -561,9 +581,10 @@ function deleteMatchedRows_(entryId, _transferGroupId, matchEntries, touchedYear
 }
 
 function sortTouchedSheets_(touchedYears) {
-  if (!AUTO_SORT_ON_SYNC) return;
+  const deferredYears = [];
+  if (!AUTO_SORT_ON_SYNC) return deferredYears;
   const keys = Object.keys(touchedYears || {});
-  if (keys.length === 0) return;
+  if (keys.length === 0) return deferredYears;
 
   SpreadsheetApp.flush();
   const ss = getTargetSpreadsheet_();
@@ -579,12 +600,26 @@ function sortTouchedSheets_(touchedYears) {
     if (lastDataRow < layout.startRow) return;
 
     // PC에서 미완성 행을 입력 중이라면 정렬을 보류해 작업 충돌 방지
-    if (hasIncompletePcRow_(rows, layout, lastDataRow)) return;
+    if (hasIncompletePcRow_(rows, layout, lastDataRow)) {
+      deferredYears.push(Number(yearKey) || yearKey);
+      return;
+    }
+
+    const filter = sheet.getFilter();
+    const filterRange = filter ? filter.getRange() : null;
+    if (filter) {
+      filter.remove();
+    }
 
     const sortCol1 = layout.colOffset + 9; // J열(10)
     const colCount = Math.max(sheet.getLastColumn(), layout.colOffset + 9);
     sheet
       .getRange(layout.startRow, 1, lastDataRow - (layout.startRow - 1), colCount)
       .sort({ column: sortCol1, ascending: true });
+
+    if (filterRange) {
+      filterRange.createFilter();
+    }
   });
+  return deferredYears;
 }

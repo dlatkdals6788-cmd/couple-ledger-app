@@ -40,7 +40,14 @@ export function StatsPage({
 }: StatsPageProps) {
   const [tab, setTab] = useState<StatsTab>('agg');
 
-  const aggRows = calculateStatsAggregation(entries, codeMaster, year, month, openingBalances);
+  const allAggRows = calculateStatsAggregation(entries, codeMaster, year, month, openingBalances);
+  const aggRows = allAggRows.filter(
+    (r) =>
+      r.account.active !== false ||
+      r.inSum !== 0 ||
+      r.outSum !== 0 ||
+      r.endingBalance !== 0,
+  );
   const totalIn = aggRows.reduce((s, r) => s + r.inSum, 0);
   const totalOut = aggRows.reduce((s, r) => s + r.outSum, 0);
   const totalBalance = aggRows.reduce((s, r) => s + r.endingBalance, 0);

@@ -118,6 +118,52 @@ export function clearSheetsSyncCache(): void {
   }
 }
 
+function isContentSame(a: JournalEntry, b: JournalEntry): boolean {
+  return (
+    a.year === b.year &&
+    a.month === b.month &&
+    a.day === b.day &&
+    a.code === b.code &&
+    (Number(a.deposit) || 0) === (Number(b.deposit) || 0) &&
+    (Number(a.withdraw) || 0) === (Number(b.withdraw) || 0) &&
+    a.desc.trim() === b.desc.trim() &&
+    a.memo.trim() === b.memo.trim()
+  );
+}
+
+function removeMatchedTargets(
+  entries: readonly JournalEntry[],
+  entryId?: string,
+  transferGroupId?: string,
+  matchEntries?: readonly JournalEntry[],
+): JournalEntry[] {
+  const remainingTargets = matchEntries ? [...matchEntries] : [];
+  let matchedByIdOrGroup = false;
+
+  const afterIdFilter = entries.filter((item) => {
+    const matchGroup = Boolean(transferGroupId && item.transferGroupId === transferGroupId);
+    const matchId = Boolean(entryId && item.id === entryId);
+    if (matchGroup || matchId) {
+      matchedByIdOrGroup = true;
+      return false;
+    }
+    return true;
+  });
+
+  if (matchedByIdOrGroup || remainingTargets.length === 0) {
+    return afterIdFilter;
+  }
+
+  return afterIdFilter.filter((item) => {
+    const idx = remainingTargets.findIndex((target) => isContentSame(item, target));
+    if (idx >= 0) {
+      remainingTargets.splice(idx, 1);
+      return false;
+    }
+    return true;
+  });
+}
+
 /**
  * 대기열의 단일 작업을 메모리상 entries 배열에 즉시(낙관적으로) 적용합니다.
  */
@@ -128,19 +174,16 @@ export function applyOpToEntries(
   if (op.type === 'addEntries') {
     return [...entries, ...op.entries];
   }
+  const filtered = removeMatchedTargets(
+    entries,
+    op.entryId,
+    op.transferGroupId,
+    op.matchEntries,
+  );
   if (op.type === 'deleteByGroupOrId') {
-    return entries.filter((item) => {
-      const matchGroup = Boolean(op.transferGroupId && item.transferGroupId === op.transferGroupId);
-      const matchId = Boolean(op.entryId && item.id === op.entryId);
-      return !matchGroup && !matchId;
-    });
+    return filtered;
   }
   // updateByGroupOrId
-  const filtered = entries.filter((item) => {
-    const matchGroup = Boolean(op.transferGroupId && item.transferGroupId === op.transferGroupId);
-    const matchId = Boolean(op.entryId && item.id === op.entryId);
-    return !matchGroup && !matchId;
-  });
   return [...filtered, ...op.entries];
 }
 

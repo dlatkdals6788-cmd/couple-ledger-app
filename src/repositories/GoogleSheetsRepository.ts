@@ -32,6 +32,7 @@ interface MutateResponse {
   ok: boolean;
   error?: string;
   entries?: JournalEntry[];
+  sortDeferredYears?: Array<number | string>;
 }
 
 function makeUniqueId(prefix: string): string {
@@ -43,6 +44,7 @@ function makeUniqueId(prefix: string): string {
  * - 별도 지시 및 사본 시트 URL 설정 전까지는 실행하지 않습니다.
  */
 export class GoogleSheetsRepository implements LedgerRepository {
+  lastSortDeferredYears: Array<number | string> = [];
   private readonly config: GoogleSheetsConfig;
   private readonly fetchImpl: typeof fetch;
 
@@ -105,6 +107,9 @@ export class GoogleSheetsRepository implements LedgerRepository {
     if (!data.ok || !Array.isArray(data.entries)) {
       throw new Error(data.error || '시트 반영 중 오류가 발생했습니다.');
     }
+    this.lastSortDeferredYears = Array.isArray(data.sortDeferredYears)
+      ? data.sortDeferredYears
+      : [];
     return data.entries;
   }
 

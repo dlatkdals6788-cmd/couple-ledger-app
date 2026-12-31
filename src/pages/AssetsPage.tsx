@@ -77,15 +77,20 @@ export function AssetsPage({
     [codeMaster, entries, currentYear, currentMonth, openingBalances],
   );
 
-  const totalBalance = useMemo(
-    () => accountBalances.reduce((sum, item) => sum + item.balance, 0),
+  const visibleAccounts = useMemo(
+    () =>
+      accountBalances.filter(
+        (item) => item.account.active !== false || item.balance !== 0,
+      ),
     [accountBalances],
   );
 
-  const activeAccounts = useMemo(
-    () => accountBalances.filter((item) => item.account.active !== false),
-    [accountBalances],
+  const totalBalance = useMemo(
+    () => visibleAccounts.reduce((sum, item) => sum + item.balance, 0),
+    [visibleAccounts],
   );
+
+  const activeAccounts = visibleAccounts;
 
   const groupNames = useMemo(() => {
     const dynamic = activeAccounts.map((i) => i.account.group);
@@ -177,7 +182,11 @@ export function AssetsPage({
   );
 
   const availableYears = Array.from(
-    new Set([2027, 2026, 2025, ...entries.map((e) => e.year)]),
+    new Set([
+      new Date().getFullYear(),
+      ...entries.map((e) => e.year),
+      ...openingBalances.map((o) => o.year),
+    ]),
   ).sort((a, b) => b - a);
 
   const monthlyRows = calculateAccountMonthlySummary(
