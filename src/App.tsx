@@ -11,6 +11,7 @@ import { StatsPage } from './pages/StatsPage';
 import { GoogleSheetsRepository } from './repositories/GoogleSheetsRepository';
 import type { LedgerRepository } from './repositories/LedgerRepository';
 import { LocalStorageRepository } from './repositories/LocalStorageRepository';
+import { SupabaseRepository } from './repositories/SupabaseRepository';
 import type {
   AccountCode,
   CodeMasterItem,
@@ -28,6 +29,13 @@ import {
   type SavedSheetsConnection,
   type SheetSyncMode,
 } from './utils/sheetsConfig';
+import {
+  buildSupabaseShareLink,
+  consumeSharedSupabaseFromQuery,
+  loadSupabaseConnection,
+  saveSupabaseConnection,
+  type SavedSupabaseConnection,
+} from './utils/supabaseConfig';
 import {
   applyOpsToEntries,
   applyOpToEntries,
@@ -83,15 +91,18 @@ function formatNowTime(): string {
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('ledger');
   const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
+  const [supabaseConfig, setSupabaseConfig] = useState<SavedSupabaseConnection>(() =>
+    loadSupabaseConnection(),
+  );
   const [sheetsConfig, setSheetsConfig] = useState<SavedSheetsConnection>(() =>
     loadSheetsConnection(),
   );
   const [syncing, setSyncing] = useState(false);
 
-  const initialSheetsMode = sheetsConfig.mode === 'sheets';
-  const [year, setYear] = useState(() => (initialSheetsMode ? new Date().getFullYear() : 2027));
-  const [month, setMonth] = useState(() => (initialSheetsMode ? new Date().getMonth() + 1 : 1));
-  const [selectedDay, setSelectedDay] = useState(() => (initialSheetsMode ? new Date().getDate() : 5));
+  const initialRemoteMode = supabaseConfig.enabled || sheetsConfig.mode === 'sheets';
+  const [year, setYear] = useState(() => (initialRemoteMode ? new Date().getFullYear() : 2027));
+  const [month, setMonth] = useState(() => (initialRemoteMode ? new Date().getMonth() + 1 : 1));
+  const [selectedDay, setSelectedDay] = useState(() => (initialRemoteMode ? new Date().getDate() : 5));
   const [daySheetOpen, setDaySheetOpen] = useState(false);
 
   const [selectedAssetCode, setSelectedAssetCode] = useState<AccountCode | null>(null);
@@ -99,7 +110,7 @@ export default function App() {
   const [codeMaster, setCodeMaster] = useState<readonly CodeMasterItem[]>([]);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [openingBalances, setOpeningBalances] = useState<OpeningBalanceItem[]>(() =>
-    initialSheetsMode ? loadCachedOpeningBalances() : [],
+    !supabaseConfig.enabled && sheetsConfig.mode === 'sheets' ? loadCachedOpeningBalances() : [],
   );
   const [pcPlans, setPcPlans] = useState<PcMonthlySettlementPlan[]>([]);
   const [pendingOps, setPendingOps] = useState<PendingSyncOp[]>(() => loadOutbox());
@@ -125,6 +136,13 @@ export default function App() {
   );
 
   const activeRepository: LedgerRepository = useMemo(() => {
+    if (supabaseConfig.enabled && supabaseConfig.projectUrl && supabaseConfig.anonKey) {
+      return new SupabaseRepository({
+        projectUrl: supabaseConfig.projectUrl,
+        anonKey: supabaseConfig.anonKey,
+        sessionOnly: supabaseConfig.sessionOnly,
+      });
+    }
     if (sheetsConfig.mode === 'sheets' && sheetsConfig.webAppUrl) {
       return new GoogleSheetsRepository({
         webAppUrl: sheetsConfig.webAppUrl,
@@ -132,7 +150,15 @@ export default function App() {
       });
     }
     return localRepository;
-  }, [sheetsConfig.mode, sheetsConfig.webAppUrl, sheetsConfig.pin]);
+  }, [
+    supabaseConfig.enabled,
+    supabaseConfig.projectUrl,
+    supabaseConfig.anonKey,
+    supabaseConfig.sessionOnly,
+    sheetsConfig.mode,
+    sheetsConfig.webAppUrl,
+    sheetsConfig.pin,
+  ]);
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -221,7 +247,8 @@ export default function App() {
 
   const loadFromRepository = useCallback(
     async (repo: LedgerRepository, isSheets: boolean, options?: { silent?: boolean }): Promise<boolean> => {
-      if (isSheets && !options?.silent) {
+      const isSupabase = repo instanceof SupabaseRepository;
+      if (isSheets && !isSupabase && !options?.silent) {
         const cached = loadCachedSheetsEntries();
         if (cached) {
           setEntries(applyOpsToEntries(cached, pendingOpsRef.current));
@@ -233,7 +260,26 @@ export default function App() {
       }
       if (!options?.silent) setSyncing(true);
       try {
-        if (isSheets && repo instanceof GoogleSheetsRepository) {
+        if (isSupabase) {
+          const email = await repo.getSessionUserEmail();
+          if (!email) {
+            throw new Error('로그인 세션이 만료되었습니다. 설정에서 다시 로그인해 주세요.');
+          }
+          const snapshot = await repo.loadAllSnapshot();
+          setCodeMaster(snapshot.codeMaster);
+          setOpeningBalances(snapshot.openingBalances);
+          setEntries(snapshot.entries);
+          setPcPlans(snapshot.pcMonthlyPlans);
+          setSupabaseConfig((prev) => {
+            const updated: SavedSupabaseConnection = {
+              ...prev,
+              userEmail: email,
+              lastSyncedAt: formatNowTime(),
+            };
+            saveSupabaseConnection(updated);
+            return updated;
+          });
+        } else if (isSheets && repo instanceof GoogleSheetsRepository) {
           if (pendingOpsRef.current.length > 0) {
             const batch = [...pendingOpsRef.current];
             const flushedEntries = await repo.flushBatch(batch);
@@ -286,12 +332,30 @@ export default function App() {
   );
 
   useEffect(() => {
-    void loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
-  }, [activeRepository, sheetsConfig.mode, loadFromRepository]);
+    void loadFromRepository(
+      activeRepository,
+      !supabaseConfig.enabled && sheetsConfig.mode === 'sheets',
+    );
+  }, [activeRepository, supabaseConfig.enabled, sheetsConfig.mode, loadFromRepository]);
 
   // 1분 주기 자동 수신(PC 입력 내용 반영) + 앱 복귀 시 자동 수신 + 1분 배치 전송
   const lastSilentPullRef = useRef(0);
   useEffect(() => {
+    if (supabaseConfig.enabled && activeRepository instanceof SupabaseRepository) {
+      const handleSbVisibility = () => {
+        if (
+          document.visibilityState === 'visible' &&
+          !modalOpen &&
+          Date.now() - lastSilentPullRef.current > 10_000
+        ) {
+          lastSilentPullRef.current = Date.now();
+          void loadFromRepository(activeRepository, false, { silent: true });
+        }
+      };
+      document.addEventListener('visibilitychange', handleSbVisibility);
+      return () => document.removeEventListener('visibilitychange', handleSbVisibility);
+    }
+
     if (sheetsConfig.mode !== 'sheets' || !(activeRepository instanceof GoogleSheetsRepository)) {
       return;
     }
@@ -334,6 +398,7 @@ export default function App() {
       window.clearInterval(intervalId);
     };
   }, [
+    supabaseConfig.enabled,
     sheetsConfig.mode,
     sheetsConfig.syncMode,
     activeRepository,
@@ -353,6 +418,23 @@ export default function App() {
       return;
     }
 
+    const sharedSupabase = consumeSharedSupabaseFromQuery();
+    if (sharedSupabase) {
+      setSupabaseConfig((prev) => {
+        const updated: SavedSupabaseConnection = {
+          ...prev,
+          enabled: false,
+          projectUrl: sharedSupabase.projectUrl,
+          anonKey: sharedSupabase.anonKey,
+        };
+        saveSupabaseConnection(updated);
+        return updated;
+      });
+      setActiveTab('settings');
+      showToast('공유된 Supabase 연결 정보가 입력되었습니다. 이메일과 비밀번호로 로그인하세요!');
+      return;
+    }
+
     const sharedUrl = consumeSharedSheetUrlFromQuery();
     if (!sharedUrl) return;
     setSheetsConfig((prev) => {
@@ -368,6 +450,120 @@ export default function App() {
     setActiveTab('settings');
     showToast('공유된 시트 URL이 입력되었습니다. 접속 암호(PIN)를 넣고 연결하세요!');
   }, [showToast]);
+
+  const handleCopySupabaseShareLink = async () => {
+    if (!supabaseConfig.projectUrl || !supabaseConfig.anonKey) return;
+    const shareUrl = buildSupabaseShareLink(supabaseConfig.projectUrl, supabaseConfig.anonKey);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('배우자용 Supabase 연결 링크를 복사했습니다! (비밀번호 미포함)');
+    } catch {
+      showToast('링크 복사에 실패했습니다. URL과 키를 직접 복사해 주세요.', 'err');
+    }
+  };
+
+  const handleConnectSupabase = async (params: {
+    projectUrl: string;
+    anonKey: string;
+    email: string;
+    password: string;
+    sessionOnly: boolean;
+  }) => {
+    if (!params.projectUrl.startsWith('https://')) {
+      showToast('https:// 로 시작하는 Supabase Project URL을 입력해 주세요.', 'err');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const candidate = new SupabaseRepository({
+        projectUrl: params.projectUrl,
+        anonKey: params.anonKey,
+        sessionOnly: params.sessionOnly,
+      });
+      const loggedInEmail = await candidate.signInWithPassword(params.email, params.password);
+      const snapshot = await candidate.loadAllSnapshot();
+      const nextSbConfig: SavedSupabaseConnection = {
+        enabled: true,
+        projectUrl: params.projectUrl,
+        anonKey: params.anonKey,
+        userEmail: loggedInEmail,
+        sessionOnly: params.sessionOnly,
+        lastSyncedAt: formatNowTime(),
+      };
+      saveSupabaseConnection(nextSbConfig);
+      setSupabaseConfig(nextSbConfig);
+      setCodeMaster(snapshot.codeMaster);
+      setOpeningBalances(snapshot.openingBalances);
+      setEntries(snapshot.entries);
+      setPcPlans(snapshot.pcMonthlyPlans);
+      const now = new Date();
+      setYear(now.getFullYear());
+      setMonth(now.getMonth() + 1);
+      setSelectedDay(now.getDate());
+      showToast(`Supabase DB 연결 성공! (${snapshot.entries.length}건 조회됨)`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `DB 로그인 실패: ${err.message}`
+          : 'Supabase DB 로그인에 실패했습니다.',
+        'err',
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleSyncSupabase = async () => {
+    if (!supabaseConfig.enabled) return;
+    const ok = await loadFromRepository(activeRepository, false);
+    if (ok) {
+      showToast('Supabase DB에서 최신 내역을 불러왔습니다.');
+    }
+  };
+
+  const handleDisconnectSupabase = async () => {
+    setSyncing(true);
+    try {
+      if (activeRepository instanceof SupabaseRepository) {
+        await activeRepository.signOut().catch(() => {});
+      }
+      const nextSbConfig: SavedSupabaseConnection = supabaseConfig.sessionOnly
+        ? {
+            enabled: false,
+            projectUrl: '',
+            anonKey: '',
+            userEmail: '',
+            sessionOnly: false,
+            lastSyncedAt: '',
+          }
+        : {
+            ...supabaseConfig,
+            enabled: false,
+            lastSyncedAt: '',
+          };
+      saveSupabaseConnection(nextSbConfig);
+      setSupabaseConfig(nextSbConfig);
+      setOpeningBalances([]);
+      const fallbackSheets = sheetsConfig.mode === 'sheets';
+      if (!fallbackSheets) {
+        setYear(2027);
+        setMonth(1);
+        setSelectedDay(5);
+      }
+      const nextRepo =
+        fallbackSheets && sheetsConfig.webAppUrl
+          ? new GoogleSheetsRepository({ webAppUrl: sheetsConfig.webAppUrl, pin: sheetsConfig.pin })
+          : localRepository;
+      await loadFromRepository(nextRepo, fallbackSheets);
+      showToast(
+        fallbackSheets
+          ? 'Supabase 로그아웃 완료. Google 시트 모드로 전환했습니다.'
+          : 'Supabase 로그아웃 완료. 로컬 더미 모드로 돌아왔습니다.',
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const handleCopyShareLink = async () => {
     if (!sheetsConfig.webAppUrl) return;
@@ -408,6 +604,11 @@ export default function App() {
         lastSyncedAt: formatNowTime(),
       };
       saveSheetsConnection(nextConfig);
+      if (supabaseConfig.enabled) {
+        const disabledSb: SavedSupabaseConnection = { ...supabaseConfig, enabled: false };
+        saveSupabaseConnection(disabledSb);
+        setSupabaseConfig(disabledSb);
+      }
       saveCachedSheetsEntries(snapshot.entries);
       saveCachedOpeningBalances(snapshot.openingBalances);
       setSheetsConfig(nextConfig);
@@ -509,7 +710,7 @@ export default function App() {
   };
 
   const handleSaveEntry = async (draft: EntryDraft, target: JournalEntry | null) => {
-    if (sheetsConfig.mode === 'sheets') {
+    if (!supabaseConfig.enabled && sheetsConfig.mode === 'sheets') {
       const targetCounterpart =
         target?.transferGroupId
           ? entries.find(
@@ -606,7 +807,10 @@ export default function App() {
       const text = await file.text();
       const parsed = parseAndValidateBackupJson(text);
       await activeRepository.importBackup(parsed);
-      await loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
+      await loadFromRepository(
+        activeRepository,
+        !supabaseConfig.enabled && sheetsConfig.mode === 'sheets',
+      );
       showToast(`백업에서 ${parsed.entries.length}건의 기록을 복원했습니다.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '올바른 JSON 백업 파일이 아닙니다.', 'err');
@@ -628,7 +832,7 @@ export default function App() {
         showToast('불러올 거래 행이 없습니다.', 'err');
         return;
       }
-      if (sheetsConfig.mode === 'sheets') {
+      if (!supabaseConfig.enabled && sheetsConfig.mode === 'sheets') {
         const op: PendingSyncOp = {
           opId: `op-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           type: 'addEntries',
@@ -672,7 +876,9 @@ export default function App() {
     .map((y) => `${y}년`)
     .join(', ');
 
-  const isSheetsConnected = sheetsConfig.mode === 'sheets';
+  const isSupabaseConnected = supabaseConfig.enabled;
+  const isSheetsConnected = !isSupabaseConnected && sheetsConfig.mode === 'sheets';
+  const isRemoteConnected = isSupabaseConnected || isSheetsConnected;
 
   const headerTitle =
     activeTab === 'ledger'
@@ -692,15 +898,19 @@ export default function App() {
       <aside className="hidden md:flex md:h-full md:w-56 md:flex-col md:shrink-0 bg-white dark:bg-[#1c1c1e] border-r border-[#d1d1d6] dark:border-[#2c2c2e] p-4 justify-between">
         <div className="space-y-6">
           <div className="px-2">
-            <div className="text-lg font-bold tracking-tight">우리집 가계부</div>
+            <div className="text-lg font-bold tracking-tight">부부가계부</div>
             <div
               className={`text-xs mt-0.5 font-medium ${
-                isSheetsConnected
+                isRemoteConnected
                   ? 'text-[#248a3d] dark:text-[#30d158]'
                   : 'text-[#8e8e93] dark:text-[#98989d]'
               }`}
             >
-              {isSheetsConnected ? 'Google 시트 연결됨' : '더미 데이터 테스트 중'}
+              {isSupabaseConnected
+                ? 'Supabase DB 연결됨'
+                : isSheetsConnected
+                  ? 'Google 시트 연결됨'
+                  : '더미 데이터 테스트 중'}
             </div>
           </div>
 
@@ -751,22 +961,28 @@ export default function App() {
               </button>
             )}
 
-            {isSheetsConnected && (
+            {isRemoteConnected && (
               <button
                 type="button"
                 disabled={syncing}
-                onClick={() => void handleSyncSheets()}
+                onClick={() =>
+                  void (isSupabaseConnected ? handleSyncSupabase() : handleSyncSheets())
+                }
                 className="w-full py-2.5 rounded-2xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1c1c1e] dark:text-[#f2f2f7] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? '동기화 중...' : '시트 새로고침'}
+                {syncing ? '동기화 중...' : isSupabaseConnected ? 'DB 새로고침' : '시트 새로고침'}
               </button>
             )}
           </div>
         </div>
 
         <div className="px-2 text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
-          {isSheetsConnected ? '사본 시트 연동 모드' : '원본 Google 시트 미연결'}
+          {isSupabaseConnected
+            ? 'Supabase PostgreSQL'
+            : isSheetsConnected
+              ? '사본 시트 연동 모드'
+              : '로컬 더미 모드'}
           <br />
           코드마스터 읽기 전용
         </div>
@@ -788,12 +1004,14 @@ export default function App() {
                 {syncing ? '전송 중' : `대기 ${pendingOps.length}건`}
               </button>
             )}
-            {isSheetsConnected && (
+            {isRemoteConnected && (
               <button
                 type="button"
-                aria-label="시트 새로고침"
+                aria-label={isSupabaseConnected ? 'DB 새로고침' : '시트 새로고침'}
                 disabled={syncing}
-                onClick={() => void handleSyncSheets()}
+                onClick={() =>
+                  void (isSupabaseConnected ? handleSyncSupabase() : handleSyncSheets())
+                }
                 className="p-1.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#007aff] dark:text-[#409cff] cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
@@ -801,12 +1019,12 @@ export default function App() {
             )}
             <span
               className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium ${
-                isSheetsConnected
+                isRemoteConnected
                   ? 'bg-[#34c759]/15 text-[#248a3d] dark:text-[#30d158]'
                   : 'bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
               }`}
             >
-              {isSheetsConnected ? '시트 연결' : '더미 모드'}
+              {isSupabaseConnected ? 'DB 연결' : isSheetsConnected ? '시트 연결' : '더미 모드'}
             </span>
           </div>
         </header>
@@ -848,8 +1066,8 @@ export default function App() {
 
           {activeTab === 'assets' && (
             <AssetsPage
-              currentYear={isSheetsConnected ? new Date().getFullYear() : 2027}
-              currentMonth={isSheetsConnected ? new Date().getMonth() + 1 : 1}
+              currentYear={isRemoteConnected ? new Date().getFullYear() : 2027}
+              currentMonth={isRemoteConnected ? new Date().getMonth() + 1 : 1}
               selectedCode={selectedAssetCode}
               codeMaster={codeMaster}
               entries={entries}
@@ -882,6 +1100,7 @@ export default function App() {
               entryCount={entries.length}
               yearsSummary={yearsSummary}
               theme={theme}
+              supabaseConfig={supabaseConfig}
               sheetsConfig={sheetsConfig}
               syncing={syncing}
               pendingCount={pendingOps.length}
@@ -892,6 +1111,10 @@ export default function App() {
                   next === 'dark' ? '다크 모드로 전환했습니다.' : '일반 모드로 전환했습니다.',
                 );
               }}
+              onConnectSupabase={handleConnectSupabase}
+              onSyncSupabase={handleSyncSupabase}
+              onDisconnectSupabase={handleDisconnectSupabase}
+              onCopySupabaseShareLink={handleCopySupabaseShareLink}
               onChangeSyncMode={handleChangeSyncMode}
               onFlushPending={() => flushOutbox({ showSuccessToast: true })}
               onConnectSheets={handleConnectSheets}

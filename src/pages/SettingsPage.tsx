@@ -5,6 +5,7 @@ import {
   Cloud,
   CloudOff,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { CodeMasterItem } from '../types/ledger';
 import type { SavedSheetsConnection, SheetSyncMode } from '../utils/sheetsConfig';
+import type { SavedSupabaseConnection } from '../utils/supabaseConfig';
 import type { ThemeMode } from '../utils/theme';
 
 interface SettingsPageProps {
@@ -24,11 +26,22 @@ interface SettingsPageProps {
   entryCount: number;
   yearsSummary: string;
   theme: ThemeMode;
+  supabaseConfig: SavedSupabaseConnection;
   sheetsConfig: SavedSheetsConnection;
   syncing: boolean;
   pendingCount: number;
   codeMaster: readonly CodeMasterItem[];
   onChangeTheme: (next: ThemeMode) => void;
+  onConnectSupabase: (params: {
+    projectUrl: string;
+    anonKey: string;
+    email: string;
+    password: string;
+    sessionOnly: boolean;
+  }) => Promise<void>;
+  onSyncSupabase: () => Promise<void>;
+  onDisconnectSupabase: () => Promise<void>;
+  onCopySupabaseShareLink: () => Promise<void>;
   onChangeSyncMode: (next: SheetSyncMode) => void;
   onFlushPending: () => Promise<void>;
   onConnectSheets: (webAppUrl: string, pin: string) => Promise<void>;
@@ -43,18 +56,23 @@ interface SettingsPageProps {
 }
 
 /**
- * ④ 설정: 화면 테마 · Google 시트 연동 · 코드마스터(읽기 전용) · JSON/CSV 백업 · 더미 초기화
+ * ④ 설정: 화면 테마 · Supabase DB · Google 시트 연동 · 코드마스터(읽기 전용) · JSON/CSV 백업 · 더미 초기화
  */
 export function SettingsPage({
   year,
   entryCount,
   yearsSummary,
   theme,
+  supabaseConfig,
   sheetsConfig,
   syncing,
   pendingCount,
   codeMaster,
   onChangeTheme,
+  onConnectSupabase,
+  onSyncSupabase,
+  onDisconnectSupabase,
+  onCopySupabaseShareLink,
   onChangeSyncMode,
   onFlushPending,
   onConnectSheets,
@@ -71,6 +89,15 @@ export function SettingsPage({
   const csvInputRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
+  const [sbUrl, setSbUrl] = useState(supabaseConfig.projectUrl);
+  const [sbKey, setSbKey] = useState(supabaseConfig.anonKey);
+  const [sbEmail, setSbEmail] = useState(supabaseConfig.userEmail);
+  const [sbPassword, setSbPassword] = useState('');
+  const [sbSessionOnly, setSbSessionOnly] = useState(supabaseConfig.sessionOnly);
+  const [showSbKey, setShowSbKey] = useState(false);
+  const [showSbPassword, setShowSbPassword] = useState(false);
+  const [sbConnecting, setSbConnecting] = useState(false);
+
   const [urlInput, setUrlInput] = useState(sheetsConfig.webAppUrl);
   const [pinInput, setPinInput] = useState(sheetsConfig.pin);
   const [showPin, setShowPin] = useState(false);
@@ -78,11 +105,35 @@ export function SettingsPage({
   const [refreshPhase, setRefreshPhase] = useState<'idle' | 'running' | 'done'>('idle');
 
   useEffect(() => {
+    setSbUrl(supabaseConfig.projectUrl);
+    setSbKey(supabaseConfig.anonKey);
+    if (supabaseConfig.userEmail) setSbEmail(supabaseConfig.userEmail);
+    setSbSessionOnly(supabaseConfig.sessionOnly);
+  }, [supabaseConfig.projectUrl, supabaseConfig.anonKey, supabaseConfig.userEmail, supabaseConfig.sessionOnly]);
+
+  useEffect(() => {
     setUrlInput(sheetsConfig.webAppUrl);
     setPinInput(sheetsConfig.pin);
   }, [sheetsConfig.webAppUrl, sheetsConfig.pin]);
 
-  const isSheetsConnected = sheetsConfig.mode === 'sheets';
+  const isSupabaseConnected = supabaseConfig.enabled;
+  const isSheetsConnected = !isSupabaseConnected && sheetsConfig.mode === 'sheets';
+
+  const handleSupabaseSubmit = async () => {
+    setSbConnecting(true);
+    try {
+      await onConnectSupabase({
+        projectUrl: sbUrl.trim(),
+        anonKey: sbKey.trim(),
+        email: sbEmail.trim(),
+        password: sbPassword,
+        sessionOnly: sbSessionOnly,
+      });
+      setSbPassword('');
+    } finally {
+      setSbConnecting(false);
+    }
+  };
 
   const handleConnectSubmit = async () => {
     setConnecting(true);
@@ -128,10 +179,201 @@ export function SettingsPage({
         </div>
       </section>
 
+      {/* Supabase (PostgreSQL) DB 연동 패널 */}
+      <section className="space-y-1.5">
+        <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
+          <span>Supabase DB 연동 (PostgreSQL)</span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+              isSupabaseConnected
+                ? 'bg-[#34c759]/15 text-[#248a3d] dark:text-[#30d158]'
+                : 'bg-[#e5e5ea] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
+            }`}
+          >
+            {isSupabaseConnected ? 'DB 연결됨' : '미연결'}
+          </span>
+        </div>
+
+        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
+          <div className="px-4 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Database
+                className={`w-4 h-4 shrink-0 ${
+                  isSupabaseConnected ? 'text-[#34c759]' : 'text-[#8e8e93]'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#1c1c1e] dark:text-[#f2f2f7]">
+                  {isSupabaseConnected
+                    ? `연결됨 (${supabaseConfig.userEmail || '로그인됨'})`
+                    : '정식 관계형 DB 로그인'}
+                </div>
+                <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] truncate">
+                  {isSupabaseConnected && supabaseConfig.lastSyncedAt
+                    ? `마지막 동기화: ${supabaseConfig.lastSyncedAt}`
+                    : 'Project URL · Anon Key · 부부 계정 로그인'}
+                </div>
+              </div>
+            </div>
+            {isSupabaseConnected && (
+              <span className="px-2.5 py-1 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-xs font-bold tabular-nums text-[#007aff] dark:text-[#409cff] shrink-0">
+                총 {entryCount}건
+              </span>
+            )}
+          </div>
+
+          {!isSupabaseConnected ? (
+            <>
+              <label className="px-4 py-3 flex flex-col gap-1.5">
+                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                  Project URL
+                </span>
+                <input
+                  type="url"
+                  value={sbUrl}
+                  onChange={(e) => setSbUrl(e.target.value)}
+                  placeholder="https://xxxxxxxx.supabase.co"
+                  className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+                />
+              </label>
+
+              <div className="px-4 py-3 flex flex-col gap-1.5">
+                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                  Anon / Publishable Key (service_role 절대 입력 금지)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type={showSbKey ? 'text' : 'password'}
+                    value={sbKey}
+                    onChange={(e) => setSbKey(e.target.value)}
+                    placeholder="sb_publishable_... 또는 eyJ..."
+                    className="flex-1 min-w-0 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showSbKey ? '키 숨기기' : '키 보기'}
+                    onClick={() => setShowSbKey((v) => !v)}
+                    className="p-2 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d] cursor-pointer shrink-0"
+                  >
+                    {showSbKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <label className="px-4 py-3 flex flex-col gap-1.5">
+                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                  로그인 이메일 (상민 / 은지 Google 이메일)
+                </span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={sbEmail}
+                  onChange={(e) => setSbEmail(e.target.value)}
+                  placeholder="user@gmail.com"
+                  className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+                />
+              </label>
+
+              <div className="px-4 py-3 flex flex-col gap-1.5">
+                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                  비밀번호 (Supabase Authentication 등록값)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type={showSbPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={sbPassword}
+                    onChange={(e) => setSbPassword(e.target.value)}
+                    placeholder="비밀번호 입력"
+                    className="flex-1 min-w-0 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showSbPassword ? '비밀번호 숨기기' : '비밀번호 보기'}
+                    onClick={() => setShowSbPassword((v) => !v)}
+                    className="p-2 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d] cursor-pointer shrink-0"
+                  >
+                    {showSbPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <label className="px-4 py-3 flex items-center justify-between gap-2 cursor-pointer">
+                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                  회사·공용 PC 모드 (브라우저 닫으면 자동 로그아웃)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={sbSessionOnly}
+                  onChange={(e) => setSbSessionOnly(e.target.checked)}
+                  className="w-4 h-4 accent-[#007aff]"
+                />
+              </label>
+
+              <div className="p-3 space-y-2">
+                <button
+                  type="button"
+                  disabled={
+                    sbConnecting ||
+                    !sbUrl.trim() ||
+                    !sbKey.trim() ||
+                    !sbEmail.trim() ||
+                    !sbPassword
+                  }
+                  onClick={() => void handleSupabaseSubmit()}
+                  className="w-full py-2.5 rounded-xl bg-[#34c759] dark:bg-[#30d158] text-white font-semibold text-xs cursor-pointer disabled:opacity-40"
+                >
+                  {sbConnecting ? '로그인 및 DB 연결 중...' : 'Supabase DB 로그인 연결'}
+                </button>
+                <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
+                  비밀번호는 저장되지 않으며, 연결 키는 이 기기 브라우저에만 보관됩니다.
+                </p>
+              </div>
+            </>
+          ) : (
+            <div className="p-3 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => void onSyncSupabase()}
+                  className="py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  <span>{syncing ? '새로고침 중...' : 'DB 새로고침'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => void onDisconnectSupabase()}
+                  className="py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#ff3b30] dark:text-[#ff453a] font-semibold text-xs cursor-pointer"
+                >
+                  로그아웃 (해제)
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => void onCopySupabaseShareLink()}
+                className="w-full py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#007aff] dark:text-[#409cff] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>배우자(와이프)용 Supabase 링크 복사</span>
+              </button>
+              <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
+                ※ 공유 링크에는 이메일·비밀번호가 포함되지 않습니다.{' '}
+                {supabaseConfig.sessionOnly
+                  ? '회사·공용 PC 모드(창 닫으면 자동 로그아웃)가 켜져 있습니다.'
+                  : '개인 기기 모드로 자동 로그인 유지 중입니다.'}
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* 4단계: Google 시트 연동 패널 */}
       <section className="space-y-1.5">
         <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
-          <span>Google 시트 연동</span>
+          <span>Google 시트 연동 (기존 방식)</span>
           <span
             className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
               isSheetsConnected
@@ -139,7 +381,7 @@ export function SettingsPage({
                 : 'bg-[#e5e5ea] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
             }`}
           >
-            {isSheetsConnected ? '시트 연결됨' : '로컬 더미 모드'}
+            {isSheetsConnected ? '시트 연결됨' : isSupabaseConnected ? '비활성' : '로컬 더미 모드'}
           </span>
         </div>
 
@@ -527,7 +769,7 @@ export function SettingsPage({
       </section>
 
       {/* 테스트용 더미 데이터 초기화 (로컬 더미 모드에서만 표시) */}
-      {!isSheetsConnected && (
+      {!isSheetsConnected && !isSupabaseConnected && (
         <section className="space-y-1.5">
           <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
             테스트 도구 (로컬 더미 모드 전용)
