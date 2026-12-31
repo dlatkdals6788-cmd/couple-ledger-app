@@ -167,7 +167,7 @@ export function SettingsPage({
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="https://script.google.com/macros/s/.../exec"
-              className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+              className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
             />
           </label>
 
@@ -181,7 +181,7 @@ export function SettingsPage({
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
               placeholder="설정 시 입력"
-              className="w-40 text-right rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-1.5 text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+              className="w-40 text-right rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-1.5 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
             />
           </label>
 

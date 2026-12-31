@@ -72,8 +72,8 @@ export function DayDetailSheet({
           </div>
         </div>
 
-        {/* 일자 거래 목록 */}
-        <div className="flex-1 overflow-y-auto divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+        {/* 일자 거래 목록 (최대 6줄까지 바로 보이고, 7줄 이상부터 내부 스크롤) */}
+        <div className="max-h-[348px] overflow-y-auto divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
           {dayEntries.length === 0 ? (
             <div className="py-12 text-center text-xs text-[#8e8e93] dark:text-[#98989d]">
               이 날짜에 기록된 내역이 없습니다.
@@ -97,7 +97,7 @@ export function DayDetailSheet({
                   key={entry.id}
                   type="button"
                   onClick={() => onEditEntry(entry)}
-                  className="w-full px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
+                  className="w-full min-h-[58px] px-5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
                 >
                   <span className="w-16 shrink-0 text-xs text-[#8e8e93] dark:text-[#98989d] truncate">
                     {entry.transferGroupId ? '이체' : accName}
@@ -132,7 +132,7 @@ export function DayDetailSheet({
         </div>
 
         {/* 하단 조작 바 */}
-        <div className="px-5 py-3 border-t border-[#e5e5ea] dark:border-[#2c2c2e] bg-white dark:bg-[#1c1c1e] flex items-center justify-between shrink-0">
+        <div className="px-5 pt-3 pb-[calc(14px+env(safe-area-inset-bottom))] border-t border-[#e5e5ea] dark:border-[#2c2c2e] bg-white dark:bg-[#1c1c1e] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-6">
             <button
               type="button"

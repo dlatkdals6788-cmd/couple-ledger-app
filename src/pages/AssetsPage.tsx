@@ -18,6 +18,7 @@ interface AssetsPageProps {
   onSelectAccount: (code: AccountCode | null) => void;
   onChangeYearMonth: (nextYear: number, nextMonth: number) => void;
   onEditEntry: (entry: JournalEntry) => void;
+  onScrollReset?: () => void;
 }
 
 type AssetDetailTab = 'daily' | 'monthly' | 'yearly';
@@ -36,8 +37,14 @@ export function AssetsPage({
   onSelectAccount,
   onChangeYearMonth,
   onEditEntry,
+  onScrollReset,
 }: AssetsPageProps) {
   const [detailTab, setDetailTab] = useState<AssetDetailTab>('daily');
+
+  const switchDetailTab = (next: AssetDetailTab) => {
+    setDetailTab(next);
+    onScrollReset?.();
+  };
 
   const accountBalances = useMemo(
     () =>
@@ -55,12 +62,12 @@ export function AssetsPage({
 
   if (!selectedCode) {
     return (
-      <div className="p-4 space-y-4">
-        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] p-4 text-center shadow-2xs">
+      <div className="p-3.5 space-y-3">
+        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] p-3.5 text-center shadow-2xs">
           <div className="text-xs text-[#8e8e93] dark:text-[#98989d]">
             총 잔액 ({year}년 {month}월 기준 · A~F 누적)
           </div>
-          <div className="text-2xl font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-1">
+          <div className="text-xl font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
             {formatKrw(totalBalance)}
           </div>
         </div>
@@ -81,10 +88,10 @@ export function AssetsPage({
                     key={account.code}
                     type="button"
                     onClick={() => {
-                      setDetailTab('daily');
+                      switchDetailTab('daily');
                       onSelectAccount(account.code);
                     }}
-                    className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
+                    className="w-full px-4 py-2.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
                   >
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-[#1c1c1e] dark:text-[#f2f2f7]">
@@ -194,7 +201,7 @@ export function AssetsPage({
             <button
               key={key}
               type="button"
-              onClick={() => setDetailTab(key)}
+              onClick={() => switchDetailTab(key)}
               className={`py-1.5 rounded-[10px] cursor-pointer transition ${
                 detailTab === key
                   ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
@@ -349,7 +356,7 @@ export function AssetsPage({
                   type="button"
                   onClick={() => {
                     onChangeYearMonth(year, row.period);
-                    setDetailTab('daily');
+                    switchDetailTab('daily');
                   }}
                   className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
                 >
@@ -390,7 +397,7 @@ export function AssetsPage({
                   type="button"
                   onClick={() => {
                     onChangeYearMonth(row.period, month);
-                    setDetailTab('monthly');
+                    switchDetailTab('monthly');
                   }}
                   className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer transition"
                 >

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, CalendarDays, Plus, RefreshCw, Settings, Wallet } from 'lucide-react';
 import { DayDetailSheet } from './components/DayDetailSheet';
 import { EntryModal } from './components/EntryModal';
@@ -102,6 +102,19 @@ export default function App() {
     applyThemeToDocument(theme);
     saveTheme(theme);
   }, [theme]);
+
+  const mainScrollRef = useRef<HTMLElement>(null);
+
+  const scrollToTop = useCallback(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  useEffect(() => {
+    scrollToTop();
+  }, [activeTab, selectedAssetCode, scrollToTop]);
 
   const showToast = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind });
@@ -382,9 +395,9 @@ export default function App() {
           : '설정';
 
   return (
-    <div className="min-h-screen bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
+    <div className="h-[100dvh] overflow-hidden bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
       {/* 데스크톱 좌측 사이드바 */}
-      <aside className="hidden md:flex md:sticky md:top-0 md:h-screen md:w-56 md:flex-col md:shrink-0 bg-white dark:bg-[#1c1c1e] border-r border-[#d1d1d6] dark:border-[#2c2c2e] p-4 justify-between">
+      <aside className="hidden md:flex md:h-full md:w-56 md:flex-col md:shrink-0 bg-white dark:bg-[#1c1c1e] border-r border-[#d1d1d6] dark:border-[#2c2c2e] p-4 justify-between">
         <div className="space-y-6">
           <div className="px-2">
             <div className="text-lg font-bold tracking-tight">우리집 가계부</div>
@@ -410,6 +423,7 @@ export default function App() {
                     setActiveTab(key);
                     setDaySheetOpen(false);
                     if (key === 'assets') setSelectedAssetCode(null);
+                    scrollToTop();
                   }}
                   className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer transition ${
                     active
@@ -456,9 +470,9 @@ export default function App() {
       </aside>
 
       {/* 메인 콘텐츠 컬럼 */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* 모바일 상단 헤더 */}
-        <header className="md:hidden bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-3 flex items-center justify-between sticky top-0 z-20">
+        <header className="md:hidden bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-2.5 flex items-center justify-between shrink-0 z-20">
           <h1 className="text-lg font-bold tracking-tight">{headerTitle}</h1>
           <div className="flex items-center gap-2">
             {isSheetsConnected && (
@@ -486,7 +500,7 @@ export default function App() {
 
         {/* 토스트 알림 */}
         {toast && (
-          <div className="fixed bottom-20 left-4 right-20 md:right-auto md:bottom-auto md:top-4 md:left-1/2 md:-translate-x-1/2 z-50 md:w-full md:max-w-md pointer-events-none">
+          <div className="fixed bottom-[calc(5.5rem+env(safe-area-inset-bottom))] left-4 right-20 md:right-auto md:bottom-auto md:top-4 md:left-1/2 md:-translate-x-1/2 z-50 md:w-full md:max-w-md pointer-events-none">
             <div
               className={`rounded-2xl px-4 py-2.5 text-xs font-semibold text-white shadow-lg text-center ${
                 toast.kind === 'err'
@@ -499,7 +513,12 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 w-full max-w-2xl mx-auto pb-28 md:pb-8">
+        <main
+          ref={mainScrollRef}
+          className={`flex-1 min-h-0 w-full max-w-2xl mx-auto ${
+            activeTab === 'ledger' ? 'overflow-hidden' : 'overflow-y-auto md:pb-8'
+          }`}
+        >
           {activeTab === 'ledger' && (
             <LedgerCalendarPage
               year={year}
@@ -523,12 +542,16 @@ export default function App() {
               selectedCode={selectedAssetCode}
               codeMaster={codeMaster}
               entries={entries}
-              onSelectAccount={setSelectedAssetCode}
+              onSelectAccount={(nextCode) => {
+                setSelectedAssetCode(nextCode);
+                scrollToTop();
+              }}
               onChangeYearMonth={(y, m) => {
                 setYear(y);
                 setMonth(m);
               }}
               onEditEntry={handleOpenEditModal}
+              onScrollReset={scrollToTop}
             />
           )}
 
@@ -571,6 +594,36 @@ export default function App() {
             />
           )}
         </main>
+
+        {/* 모바일 하단 4탭바 (아이폰 홈 인디케이터 위로 여백 확보) */}
+        <nav
+          className="md:hidden shrink-0 z-30 bg-white/95 dark:bg-[#1c1c1e]/95 backdrop-blur-xs border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]"
+          aria-label="모바일 하단 메뉴"
+        >
+          {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+            const active = activeTab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setActiveTab(key);
+                  setDaySheetOpen(false);
+                  if (key === 'assets') setSelectedAssetCode(null);
+                  scrollToTop();
+                }}
+                className={`flex flex-col items-center gap-0.5 py-0.5 cursor-pointer ${
+                  active
+                    ? 'text-[#007aff] dark:text-[#0a84ff] font-semibold'
+                    : 'text-[#8e8e93] dark:text-[#98989d]'
+                }`}
+              >
+                <Icon className="w-5 h-5" strokeWidth={1.8} />
+                <span className="text-[11px] leading-tight">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* 모바일 우하단 플로팅 + 버튼 */}
@@ -579,40 +632,11 @@ export default function App() {
           type="button"
           aria-label="가계부 입력"
           onClick={handleOpenNewModal}
-          className="md:hidden fixed right-4 bottom-20 z-30 w-13 h-13 rounded-full bg-[#007aff] dark:bg-[#0a84ff] text-white shadow-lg flex items-center justify-center cursor-pointer active:scale-95 transition"
+          className="md:hidden fixed right-4 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 w-13 h-13 rounded-full bg-[#007aff] dark:bg-[#0a84ff] text-white shadow-lg flex items-center justify-center cursor-pointer active:scale-95 transition"
         >
           <Plus className="w-6 h-6" />
         </button>
       )}
-
-      {/* 모바일 하단 4탭바 */}
-      <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#1c1c1e]/95 backdrop-blur-xs border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-4 pt-1.5 pb-2"
-        aria-label="모바일 하단 메뉴"
-      >
-        {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
-          const active = activeTab === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => {
-                setActiveTab(key);
-                setDaySheetOpen(false);
-                if (key === 'assets') setSelectedAssetCode(null);
-              }}
-              className={`flex flex-col items-center gap-0.5 py-0.5 cursor-pointer ${
-                active
-                  ? 'text-[#007aff] dark:text-[#0a84ff] font-semibold'
-                  : 'text-[#8e8e93] dark:text-[#98989d]'
-              }`}
-            >
-              <Icon className="w-5 h-5" strokeWidth={1.8} />
-              <span className="text-[11px] leading-tight">{label}</span>
-            </button>
-          );
-        })}
-      </nav>
 
       {/* ① 가계부 하단 일자 상세 패널 */}
       <DayDetailSheet

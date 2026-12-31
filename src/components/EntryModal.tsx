@@ -377,7 +377,7 @@ export function EntryModal({
                     value={fromCode}
                     onChange={(e) => setFromCode(e.target.value)}
                     onFocus={() => setActivePicker('none')}
-                    className="text-right font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
+                    className="text-right text-[16px] font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
                   >
                     {activeCodes.map((a) => (
                       <option key={a.code} value={a.code} className="dark:bg-[#1c1c1e]">
@@ -394,7 +394,7 @@ export function EntryModal({
                     value={toCode}
                     onChange={(e) => setToCode(e.target.value)}
                     onFocus={() => setActivePicker('none')}
-                    className="text-right font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
+                    className="text-right text-[16px] font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
                   >
                     {activeCodes.map((a) => (
                       <option key={a.code} value={a.code} className="dark:bg-[#1c1c1e]">
@@ -413,7 +413,7 @@ export function EntryModal({
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   onFocus={() => setActivePicker('none')}
-                  className="text-right font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
+                  className="text-right text-[16px] font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
                 >
                   {activeCodes.map((a) => (
                     <option key={a.code} value={a.code} className="dark:bg-[#1c1c1e]">
@@ -433,7 +433,7 @@ export function EntryModal({
                 placeholder="예: 마트 장보기"
                 onChange={(e) => setDesc(e.target.value)}
                 onFocus={() => setActivePicker('none')}
-                className="flex-1 text-right text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] bg-transparent outline-none"
+                className="flex-1 text-right text-[16px] text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] bg-transparent outline-none"
               />
             </label>
 
@@ -446,7 +446,7 @@ export function EntryModal({
                 placeholder="선택 입력"
                 onChange={(e) => setMemo(e.target.value)}
                 onFocus={() => setActivePicker('none')}
-                className="flex-1 text-right text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] bg-transparent outline-none"
+                className="flex-1 text-right text-[16px] text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] bg-transparent outline-none"
               />
             </label>
           </div>
