@@ -264,6 +264,51 @@ export function SettingsPage({
         </p>
       </section>
 
+      {/* 앱 수동 새로고침 */}
+      <section className="space-y-1.5">
+        <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
+          앱 새로고침
+        </div>
+        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs">
+          <button
+            type="button"
+            onClick={() => {
+              void (async () => {
+                try {
+                  if ('caches' in window) {
+                    const keys = await caches.keys();
+                    await Promise.all(keys.map((k) => caches.delete(k)));
+                  }
+                  if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(regs.map((r) => r.unregister()));
+                  }
+                } catch {
+                  // 캐시 정리 실패 시에도 강제 새로고침 진행
+                }
+                const nextUrl = new URL(window.location.href);
+                nextUrl.searchParams.set('_r', String(Date.now()));
+                window.location.replace(nextUrl.toString());
+              })();
+            }}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <RefreshCw className="w-4 h-4 text-[#007aff] dark:text-[#409cff]" />
+              <div>
+                <div className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
+                  수동 새로고침
+                </div>
+                <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
+                  최신 앱 화면과 데이터를 다시 불러옵니다
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
+          </button>
+        </div>
+      </section>
+
       {/* JSON 전체 백업 / 복원 */}
       <section className="space-y-1.5">
         <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
