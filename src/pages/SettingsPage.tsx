@@ -16,7 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { CodeMasterItem } from '../types/ledger';
-import type { SavedSheetsConnection } from '../utils/sheetsConfig';
+import type { SavedSheetsConnection, SheetSyncMode } from '../utils/sheetsConfig';
 import type { ThemeMode } from '../utils/theme';
 
 interface SettingsPageProps {
@@ -26,8 +26,11 @@ interface SettingsPageProps {
   theme: ThemeMode;
   sheetsConfig: SavedSheetsConnection;
   syncing: boolean;
+  pendingCount: number;
   codeMaster: readonly CodeMasterItem[];
   onChangeTheme: (next: ThemeMode) => void;
+  onChangeSyncMode: (next: SheetSyncMode) => void;
+  onFlushPending: () => Promise<void>;
   onConnectSheets: (webAppUrl: string, pin: string) => Promise<void>;
   onSyncSheets: () => Promise<void>;
   onDisconnectSheets: () => Promise<void>;
@@ -49,8 +52,11 @@ export function SettingsPage({
   theme,
   sheetsConfig,
   syncing,
+  pendingCount,
   codeMaster,
   onChangeTheme,
+  onChangeSyncMode,
+  onFlushPending,
   onConnectSheets,
   onSyncSheets,
   onDisconnectSheets,
@@ -201,6 +207,42 @@ export function SettingsPage({
             </div>
           </div>
 
+          {/* 저장 전송 방식 선택 */}
+          <div className="px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                시트 저장 전송 방식
+              </span>
+              <span className="text-[11px] font-semibold text-[#007aff] dark:text-[#409cff]">
+                앱 저장은 항상 0초 즉시 완료
+              </span>
+            </div>
+            <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl font-semibold">
+              <button
+                type="button"
+                onClick={() => onChangeSyncMode('instant_bg')}
+                className={`py-1.5 rounded-[10px] text-[11px] cursor-pointer transition ${
+                  sheetsConfig.syncMode === 'instant_bg'
+                    ? 'bg-white dark:bg-[#1c1c1e] text-[#1c1c1e] dark:text-[#f2f2f7] shadow-xs'
+                    : 'text-[#636366] dark:text-[#98989d]'
+                }`}
+              >
+                즉시 백그라운드 전송
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSyncMode('batch_1m')}
+                className={`py-1.5 rounded-[10px] text-[11px] cursor-pointer transition ${
+                  sheetsConfig.syncMode === 'batch_1m'
+                    ? 'bg-white dark:bg-[#1c1c1e] text-[#1c1c1e] dark:text-[#f2f2f7] shadow-xs'
+                    : 'text-[#636366] dark:text-[#98989d]'
+                }`}
+              >
+                1분 배치 모아서 전송
+              </button>
+            </div>
+          </div>
+
           {/* 연결 / 동기화 / 공유 링크 / 해제 버튼 */}
           <div className="p-3 space-y-2">
             {!isSheetsConnected ? (
@@ -214,6 +256,21 @@ export function SettingsPage({
               </button>
             ) : (
               <>
+                {pendingCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => void onFlushPending()}
+                    className="w-full py-2.5 rounded-xl bg-[#ff9500] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {syncing
+                        ? '전송 중...'
+                        : `대기 중인 ${pendingCount}건 지금 바로 시트에 보내기`}
+                    </span>
+                  </button>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"

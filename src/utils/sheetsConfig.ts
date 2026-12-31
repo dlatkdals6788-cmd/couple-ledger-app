@@ -1,10 +1,12 @@
 export type StorageMode = 'local' | 'sheets';
+export type SheetSyncMode = 'instant_bg' | 'batch_1m';
 
 export interface SavedSheetsConnection {
   mode: StorageMode;
   webAppUrl: string;
   pin: string;
   lastSyncedAt: string;
+  syncMode: SheetSyncMode;
 }
 
 const SHEETS_CONFIG_KEY = 'couple_ledger_sheets_config_v1';
@@ -14,6 +16,7 @@ const DEFAULT_CONFIG: SavedSheetsConnection = {
   webAppUrl: '',
   pin: '',
   lastSyncedAt: '',
+  syncMode: 'instant_bg',
 };
 
 let memoryConfig: SavedSheetsConnection = { ...DEFAULT_CONFIG };
@@ -32,6 +35,7 @@ export function loadSheetsConnection(): SavedSheetsConnection {
       webAppUrl: typeof parsed.webAppUrl === 'string' ? parsed.webAppUrl : '',
       pin: typeof parsed.pin === 'string' ? parsed.pin : '',
       lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : '',
+      syncMode: parsed.syncMode === 'batch_1m' ? 'batch_1m' : 'instant_bg',
     };
     return { ...memoryConfig };
   } catch {

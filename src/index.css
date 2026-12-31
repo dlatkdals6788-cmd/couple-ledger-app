@@ -6,9 +6,33 @@
   html,
   body {
     touch-action: manipulation;
-    overscroll-behavior-y: none;
     -webkit-text-size-adjust: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
+  }
+}
+
+:root {
+  --ios-top-edge: 0px;
+}
+
+.ios-edge-bar {
+  display: none;
+}
+
+@media (display-mode: standalone) and (max-width: 767px) {
+  :root {
+    --ios-top-edge: max(env(safe-area-inset-top), 12px);
+  }
+
+  .ios-edge-bar {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--ios-top-edge);
+    z-index: 60;
+    pointer-events: none;
   }
 }
 

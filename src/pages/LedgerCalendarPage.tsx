@@ -40,7 +40,7 @@ export function LedgerCalendarPage({
   const trailingCount = (7 - ((firstDow + daysInMonth) % 7)) % 7;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-[#f2f2f7] dark:bg-black">
+    <div className="flex-1 min-h-[calc(100dvh-118px-env(safe-area-inset-bottom)-var(--ios-top-edge,0px))] md:min-h-0 md:h-full flex flex-col overflow-hidden bg-[#f2f2f7] dark:bg-black">
       {/* 상단 연월 이동 바 */}
       <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between shrink-0">
         <button

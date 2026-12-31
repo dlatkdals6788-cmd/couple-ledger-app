@@ -25,7 +25,20 @@ import {
   loadSheetsConnection,
   saveSheetsConnection,
   type SavedSheetsConnection,
+  type SheetSyncMode,
 } from './utils/sheetsConfig';
+import {
+  applyOpsToEntries,
+  applyOpToEntries,
+  buildDeleteSyncOp,
+  buildSyncOpFromDraft,
+  clearSheetsSyncCache,
+  loadCachedSheetsEntries,
+  loadOutbox,
+  saveCachedSheetsEntries,
+  saveOutbox,
+  type PendingSyncOp,
+} from './utils/syncQueue';
 import {
   applyThemeToDocument,
   getSavedTheme,
@@ -82,11 +95,27 @@ export default function App() {
   const [codeMaster, setCodeMaster] = useState<readonly CodeMasterItem[]>([]);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [pcPlans, setPcPlans] = useState<PcMonthlySettlementPlan[]>([]);
+  const [pendingOps, setPendingOps] = useState<PendingSyncOp[]>(() => loadOutbox());
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+
+  const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
+  const isFlushingRef = useRef(false);
+  const flushAgainRef = useRef(false);
+
+  const updatePendingOps = useCallback(
+    (updater: (prev: PendingSyncOp[]) => PendingSyncOp[]) => {
+      const next = updater(pendingOpsRef.current);
+      pendingOpsRef.current = next;
+      saveOutbox(next);
+      setPendingOps(next);
+      return next;
+    },
+    [],
+  );
 
   const activeRepository: LedgerRepository = useMemo(() => {
     if (sheetsConfig.mode === 'sheets' && sheetsConfig.webAppUrl) {
@@ -126,14 +155,80 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const flushOutbox = useCallback(
+    async (options?: { showSuccessToast?: boolean; showSilentToast?: boolean }) => {
+      if (sheetsConfig.mode !== 'sheets' || !(activeRepository instanceof GoogleSheetsRepository)) {
+        return;
+      }
+      if (isFlushingRef.current) {
+        flushAgainRef.current = true;
+        return;
+      }
+      const batch = [...pendingOpsRef.current];
+      if (batch.length === 0) return;
+
+      isFlushingRef.current = true;
+      setSyncing(true);
+      try {
+        const serverEntries = await activeRepository.flushBatch(batch);
+        const flushedIds = new Set(batch.map((op) => op.opId));
+        const remaining = updatePendingOps((prev) => prev.filter((op) => !flushedIds.has(op.opId)));
+        saveCachedSheetsEntries(serverEntries);
+        setEntries(applyOpsToEntries(serverEntries, remaining));
+        setSheetsConfig((prev) => {
+          const updated: SavedSheetsConnection = {
+            ...prev,
+            lastSyncedAt: formatNowTime(),
+          };
+          saveSheetsConnection(updated);
+          return updated;
+        });
+        if (options?.showSuccessToast) {
+          showToast(`Google 시트에 ${batch.length}건 동기화 완료!`);
+        } else if (options?.showSilentToast) {
+          showToast('시트 반영 완료');
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `시트 전송 대기 (${pendingOpsRef.current.length}건): ${err.message}`
+            : `시트 전송 대기 중 (${pendingOpsRef.current.length}건)`,
+          'err',
+        );
+      } finally {
+        isFlushingRef.current = false;
+        setSyncing(false);
+        if (flushAgainRef.current && pendingOpsRef.current.length > 0) {
+          flushAgainRef.current = false;
+          void flushOutbox(options);
+        }
+      }
+    },
+    [sheetsConfig.mode, activeRepository, updatePendingOps, showToast],
+  );
+
   const loadFromRepository = useCallback(
     async (repo: LedgerRepository, isSheets: boolean) => {
+      if (isSheets) {
+        const cached = loadCachedSheetsEntries();
+        if (cached) {
+          setEntries(applyOpsToEntries(cached, pendingOpsRef.current));
+        }
+      }
       setSyncing(true);
       try {
         if (isSheets && repo instanceof GoogleSheetsRepository) {
+          if (pendingOpsRef.current.length > 0) {
+            const batch = [...pendingOpsRef.current];
+            const flushedEntries = await repo.flushBatch(batch);
+            const flushedIds = new Set(batch.map((op) => op.opId));
+            updatePendingOps((prev) => prev.filter((op) => !flushedIds.has(op.opId)));
+            saveCachedSheetsEntries(flushedEntries);
+          }
           const snapshot = await repo.loadAllSnapshot();
           setCodeMaster(snapshot.codeMaster);
-          setEntries(snapshot.entries);
+          saveCachedSheetsEntries(snapshot.entries);
+          setEntries(applyOpsToEntries(snapshot.entries, pendingOpsRef.current));
           setPcPlans(snapshot.pcMonthlyPlans);
           setSheetsConfig((prev) => {
             const updated: SavedSheetsConnection = {
@@ -164,12 +259,36 @@ export default function App() {
         setSyncing(false);
       }
     },
-    [showToast],
+    [showToast, updatePendingOps],
   );
 
   useEffect(() => {
     void loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
   }, [activeRepository, sheetsConfig.mode, loadFromRepository]);
+
+  // 1분 배치 모드 타이머 & 앱 백그라운드 전환 시 대기 내역 자동 전송
+  useEffect(() => {
+    if (sheetsConfig.mode !== 'sheets' || pendingOps.length === 0) return;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden' && pendingOpsRef.current.length > 0) {
+        void flushOutbox();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let intervalId: number | undefined;
+    if (sheetsConfig.syncMode === 'batch_1m') {
+      intervalId = window.setInterval(() => {
+        void flushOutbox({ showSuccessToast: true });
+      }, 60_000);
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (intervalId !== undefined) window.clearInterval(intervalId);
+    };
+  }, [sheetsConfig.mode, sheetsConfig.syncMode, pendingOps.length, flushOutbox]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -223,18 +342,24 @@ export default function App() {
     }
     setSyncing(true);
     try {
+      if (sheetsConfig.webAppUrl !== webAppUrl) {
+        updatePendingOps(() => []);
+        clearSheetsSyncCache();
+      }
       const candidate = new GoogleSheetsRepository({ webAppUrl, pin });
       const snapshot = await candidate.loadAllSnapshot();
       const nextConfig: SavedSheetsConnection = {
+        ...sheetsConfig,
         mode: 'sheets',
         webAppUrl,
         pin,
         lastSyncedAt: formatNowTime(),
       };
       saveSheetsConnection(nextConfig);
+      saveCachedSheetsEntries(snapshot.entries);
       setSheetsConfig(nextConfig);
       setCodeMaster(snapshot.codeMaster);
-      setEntries(snapshot.entries);
+      setEntries(applyOpsToEntries(snapshot.entries, pendingOpsRef.current));
       setPcPlans(snapshot.pcMonthlyPlans);
       showToast(`Google 시트 사본 연결 성공! (${snapshot.entries.length}건 동기화)`);
     } catch (err) {
@@ -249,6 +374,23 @@ export default function App() {
     }
   };
 
+  const handleChangeSyncMode = (nextMode: SheetSyncMode) => {
+    const updated: SavedSheetsConnection = {
+      ...sheetsConfig,
+      syncMode: nextMode,
+    };
+    saveSheetsConnection(updated);
+    setSheetsConfig(updated);
+    if (nextMode === 'instant_bg' && pendingOpsRef.current.length > 0) {
+      void flushOutbox({ showSuccessToast: true });
+    }
+    showToast(
+      nextMode === 'batch_1m'
+        ? '1분 배치 전송 모드로 변경했습니다. 모아서 한 번에 전송합니다.'
+        : '즉시 백그라운드 전송 모드로 변경했습니다.',
+    );
+  };
+
   const handleSyncSheets = async () => {
     if (sheetsConfig.mode !== 'sheets') return;
     await loadFromRepository(activeRepository, true);
@@ -256,6 +398,8 @@ export default function App() {
   };
 
   const handleDisconnectSheets = async () => {
+    updatePendingOps(() => []);
+    clearSheetsSyncCache();
     const nextConfig: SavedSheetsConnection = {
       ...sheetsConfig,
       mode: 'local',
@@ -301,6 +445,23 @@ export default function App() {
   };
 
   const handleSaveEntry = async (draft: EntryDraft, target: JournalEntry | null) => {
+    if (sheetsConfig.mode === 'sheets') {
+      const op = buildSyncOpFromDraft(draft, target);
+      setEntries((prev) => applyOpToEntries(prev, op));
+      const nextQueue = updatePendingOps((prev) => [...prev, op]);
+      setYear(draft.year);
+      setMonth(draft.month);
+      setSelectedDay(draft.day);
+
+      if (sheetsConfig.syncMode === 'batch_1m') {
+        showToast(`저장 완료! (1분 배치 대기 ${nextQueue.length}건)`);
+      } else {
+        showToast('즉시 저장되었습니다. (시트 자동 반영 중)');
+        void flushOutbox();
+      }
+      return;
+    }
+
     if (target) {
       const updated = target.transferGroupId
         ? await activeRepository.updateTransferPair(target.transferGroupId, draft)
@@ -326,6 +487,28 @@ export default function App() {
   };
 
   const handleDeleteEntry = async (target: JournalEntry) => {
+    if (sheetsConfig.mode === 'sheets') {
+      const op = buildDeleteSyncOp(target);
+      setEntries((prev) => applyOpToEntries(prev, op));
+      const nextQueue = updatePendingOps((prev) => [...prev, op]);
+
+      if (sheetsConfig.syncMode === 'batch_1m') {
+        showToast(
+          target.transferGroupId
+            ? `이체 2줄 삭제 완료 (배치 대기 ${nextQueue.length}건)`
+            : `삭제 완료 (배치 대기 ${nextQueue.length}건)`,
+        );
+      } else {
+        showToast(
+          target.transferGroupId
+            ? '이체 2줄이 삭제되었습니다. (시트 자동 반영 중)'
+            : '내역이 삭제되었습니다. (시트 자동 반영 중)',
+        );
+        void flushOutbox();
+      }
+      return;
+    }
+
     const next = await activeRepository.deleteEntry(target.id);
     setEntries(next);
     showToast(
@@ -367,6 +550,19 @@ export default function App() {
       const parsed = importEntriesFromCsv(text, codeMaster, year);
       if (parsed.length === 0) {
         showToast('불러올 거래 행이 없습니다.', 'err');
+        return;
+      }
+      if (sheetsConfig.mode === 'sheets') {
+        const op: PendingSyncOp = {
+          opId: `op-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          type: 'addEntries',
+          entries: parsed,
+          createdAt: Date.now(),
+        };
+        setEntries((prev) => applyOpToEntries(prev, op));
+        updatePendingOps((prev) => [...prev, op]);
+        showToast(`CSV ${parsed.length}건 반영 완료! (시트 전송 중)`);
+        void flushOutbox({ showSuccessToast: true });
         return;
       }
       const next = await activeRepository.appendImportedEntries(parsed);
@@ -412,7 +608,10 @@ export default function App() {
           : '설정';
 
   return (
-    <div className="h-[100dvh] overflow-hidden bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
+    <div className="min-h-[100dvh] pt-[var(--ios-top-edge,0px)] md:pt-0 md:h-[100dvh] md:overflow-hidden bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
+      {/* iOS 홈화면 PWA 상단 블러 방지용 불투명 고정 바 */}
+      <div className="ios-edge-bar bg-white dark:bg-[#1c1c1e]" aria-hidden="true" />
+
       {/* 데스크톱 좌측 사이드바 */}
       <aside className="hidden md:flex md:h-full md:w-56 md:flex-col md:shrink-0 bg-white dark:bg-[#1c1c1e] border-r border-[#d1d1d6] dark:border-[#2c2c2e] p-4 justify-between">
         <div className="space-y-6">
@@ -465,6 +664,17 @@ export default function App() {
               가계부 입력
             </button>
 
+            {isSheetsConnected && pendingOps.length > 0 && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void flushOutbox({ showSuccessToast: true })}
+                className="w-full py-2.5 rounded-2xl bg-[#ff9500] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <span>대기 {pendingOps.length}건 지금 전송</span>
+              </button>
+            )}
+
             {isSheetsConnected && (
               <button
                 type="button"
@@ -487,11 +697,21 @@ export default function App() {
       </aside>
 
       {/* 메인 콘텐츠 컬럼 */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        {/* 모바일 상단 헤더 */}
-        <header className="md:hidden bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-2.5 flex items-center justify-between shrink-0 z-20">
+      <div className="flex-1 flex flex-col min-w-0 md:min-h-0">
+        {/* 모바일 상단 헤더 (문서 스크롤 + 불투명 sticky로 iOS 26 상단 블러 방지) */}
+        <header className="md:hidden sticky top-[var(--ios-top-edge,0px)] bg-white dark:bg-[#1c1c1e] border-b border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-2.5 flex items-center justify-between shrink-0 z-20">
           <h1 className="text-lg font-bold tracking-tight">{headerTitle}</h1>
           <div className="flex items-center gap-2">
+            {isSheetsConnected && pendingOps.length > 0 && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => void flushOutbox({ showSuccessToast: true })}
+                className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-[#ff9500]/15 text-[#c93400] dark:text-[#ff9f0a] cursor-pointer disabled:opacity-50"
+              >
+                {syncing ? '전송 중' : `대기 ${pendingOps.length}건`}
+              </button>
+            )}
             {isSheetsConnected && (
               <button
                 type="button"
@@ -532,9 +752,7 @@ export default function App() {
 
         <main
           ref={mainScrollRef}
-          className={`flex-1 min-h-0 w-full max-w-2xl mx-auto bg-[#f2f2f7] dark:bg-black ${
-            activeTab === 'ledger' ? 'overflow-hidden' : 'overflow-y-auto md:pb-8'
-          }`}
+          className="flex-1 flex flex-col md:block md:min-h-0 w-full max-w-2xl mx-auto bg-[#f2f2f7] dark:bg-black md:overflow-y-auto md:pb-8"
         >
           {activeTab === 'ledger' && (
             <LedgerCalendarPage
@@ -592,6 +810,7 @@ export default function App() {
               theme={theme}
               sheetsConfig={sheetsConfig}
               syncing={syncing}
+              pendingCount={pendingOps.length}
               codeMaster={codeMaster}
               onChangeTheme={(next) => {
                 setTheme(next);
@@ -599,6 +818,8 @@ export default function App() {
                   next === 'dark' ? '다크 모드로 전환했습니다.' : '일반 모드로 전환했습니다.',
                 );
               }}
+              onChangeSyncMode={handleChangeSyncMode}
+              onFlushPending={() => flushOutbox({ showSuccessToast: true })}
               onConnectSheets={handleConnectSheets}
               onSyncSheets={handleSyncSheets}
               onDisconnectSheets={handleDisconnectSheets}
@@ -612,9 +833,9 @@ export default function App() {
           )}
         </main>
 
-        {/* 모바일 하단 4탭바 (아이폰 홈 인디케이터 위로 여백 확보) */}
+        {/* 모바일 하단 4탭바 (불투명 sticky + 아이폰 홈 인디케이터 위로 여백 확보) */}
         <nav
-          className="md:hidden shrink-0 z-30 bg-white/95 dark:bg-[#1c1c1e]/95 backdrop-blur-xs border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]"
+          className="md:hidden sticky bottom-0 shrink-0 z-30 bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-4 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))]"
           aria-label="모바일 하단 메뉴"
         >
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => {

@@ -90,4 +90,64 @@ describe('GoogleSheetsRepository 어댑터 검증 (Mock Fetch)', () => {
     ).rejects.toThrow();
     expect(mockFetch).not.toHaveBeenCalled();
   });
+
+  it('여러 대기 작업을 batchSync로 한 번에 전송하고, 구버전 시트면 개별 요청으로 폴백한다', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: false, error: '지원하지 않는 POST action입니다.' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true, entries: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true, entries: [] }),
+      });
+
+    const repo = new GoogleSheetsRepository(
+      { webAppUrl: 'https://example.test/exec', pin: '0000' },
+      mockFetch as unknown as typeof fetch,
+    );
+
+    await repo.flushBatch([
+      {
+        opId: 'op-1',
+        type: 'addEntries',
+        createdAt: 1,
+        entries: [
+          {
+            id: 'gs-1',
+            year: 2027,
+            month: 1,
+            day: 1,
+            code: 'A',
+            deposit: 10000,
+            withdraw: 0,
+            desc: '테스트1',
+            memo: '',
+            sortKey: '0101A',
+            transferGroupId: '',
+          },
+        ],
+      },
+      {
+        opId: 'op-2',
+        type: 'deleteByGroupOrId',
+        entryId: 'gs-old',
+        transferGroupId: '',
+        createdAt: 2,
+      },
+    ]);
+
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    const firstBody = JSON.parse(String((mockFetch.mock.calls[0][1] as RequestInit).body));
+    const secondBody = JSON.parse(String((mockFetch.mock.calls[1][1] as RequestInit).body));
+    const thirdBody = JSON.parse(String((mockFetch.mock.calls[2][1] as RequestInit).body));
+    expect(firstBody.action).toBe('batchSync');
+    expect(secondBody.action).toBe('addEntries');
+    expect(thirdBody.action).toBe('deleteByGroupOrId');
+  });
 });

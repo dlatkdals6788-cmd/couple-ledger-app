@@ -1,0 +1,231 @@
+import { createTransferPair } from '../domain/calculations';
+import { generateSortKey } from '../domain/sortKey';
+import type { EntryDraft, JournalEntry } from '../types/ledger';
+
+function makeUniqueId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export type PendingSyncOp =
+  | {
+      opId: string;
+      type: 'addEntries';
+      entries: JournalEntry[];
+      createdAt: number;
+    }
+  | {
+      opId: string;
+      type: 'updateByGroupOrId';
+      entryId?: string;
+      transferGroupId?: string;
+      entries: JournalEntry[];
+      createdAt: number;
+    }
+  | {
+      opId: string;
+      type: 'deleteByGroupOrId';
+      entryId?: string;
+      transferGroupId?: string;
+      createdAt: number;
+    };
+
+const OUTBOX_STORAGE_KEY = 'couple_ledger_sheets_outbox_v1';
+const CACHE_STORAGE_KEY = 'couple_ledger_sheets_cache_v1';
+
+let memoryOutbox: PendingSyncOp[] = [];
+let memoryCache: JournalEntry[] | null = null;
+
+export function loadOutbox(): PendingSyncOp[] {
+  try {
+    const raw = window.localStorage.getItem(OUTBOX_STORAGE_KEY);
+    if (!raw) return [...memoryOutbox];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    memoryOutbox = parsed as PendingSyncOp[];
+    return [...memoryOutbox];
+  } catch {
+    return [...memoryOutbox];
+  }
+}
+
+export function saveOutbox(ops: readonly PendingSyncOp[]): void {
+  memoryOutbox = [...ops];
+  try {
+    window.localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(memoryOutbox));
+  } catch {
+    // 샌드박스 환경에서는 메모리 유지
+  }
+}
+
+export function loadCachedSheetsEntries(): JournalEntry[] | null {
+  try {
+    const raw = window.localStorage.getItem(CACHE_STORAGE_KEY);
+    if (!raw) return memoryCache ? [...memoryCache] : null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    memoryCache = parsed as JournalEntry[];
+    return [...memoryCache];
+  } catch {
+    return memoryCache ? [...memoryCache] : null;
+  }
+}
+
+export function saveCachedSheetsEntries(entries: readonly JournalEntry[]): void {
+  memoryCache = [...entries];
+  try {
+    window.localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(memoryCache));
+  } catch {
+    // 무시
+  }
+}
+
+export function clearSheetsSyncCache(): void {
+  memoryOutbox = [];
+  memoryCache = null;
+  try {
+    window.localStorage.removeItem(OUTBOX_STORAGE_KEY);
+    window.localStorage.removeItem(CACHE_STORAGE_KEY);
+  } catch {
+    // 무시
+  }
+}
+
+/**
+ * 대기열의 단일 작업을 메모리상 entries 배열에 즉시(낙관적으로) 적용합니다.
+ */
+export function applyOpToEntries(
+  entries: readonly JournalEntry[],
+  op: PendingSyncOp,
+): JournalEntry[] {
+  if (op.type === 'addEntries') {
+    return [...entries, ...op.entries];
+  }
+  if (op.type === 'deleteByGroupOrId') {
+    return entries.filter((item) => {
+      const matchGroup = Boolean(op.transferGroupId && item.transferGroupId === op.transferGroupId);
+      const matchId = Boolean(op.entryId && item.id === op.entryId);
+      return !matchGroup && !matchId;
+    });
+  }
+  // updateByGroupOrId
+  const filtered = entries.filter((item) => {
+    const matchGroup = Boolean(op.transferGroupId && item.transferGroupId === op.transferGroupId);
+    const matchId = Boolean(op.entryId && item.id === op.entryId);
+    return !matchGroup && !matchId;
+  });
+  return [...filtered, ...op.entries];
+}
+
+export function applyOpsToEntries(
+  baseEntries: readonly JournalEntry[],
+  ops: readonly PendingSyncOp[],
+): JournalEntry[] {
+  return ops.reduce<JournalEntry[]>((acc, op) => applyOpToEntries(acc, op), [...baseEntries]);
+}
+
+/**
+ * 입력 폼(EntryDraft) + 수정 대상 정보로부터 즉시 반영 및 배치 전송용 PendingSyncOp를 생성합니다.
+ */
+export function buildSyncOpFromDraft(
+  draft: EntryDraft,
+  target: JournalEntry | null,
+): PendingSyncOp {
+  const cleanDesc = draft.desc.trim();
+  const cleanMemo = draft.memo.trim();
+
+  if (target) {
+    if (target.transferGroupId) {
+      if (draft.mode !== 'transfer') {
+        const single: JournalEntry = {
+          id: makeUniqueId('gs'),
+          year: draft.year,
+          month: draft.month,
+          day: draft.day,
+          code: draft.code,
+          deposit: draft.mode === 'deposit' ? draft.amount : 0,
+          withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
+          desc: cleanDesc,
+          memo: cleanMemo,
+          sortKey: generateSortKey(draft.month, draft.day, draft.code),
+          transferGroupId: '',
+        };
+        return {
+          opId: makeUniqueId('op'),
+          type: 'updateByGroupOrId',
+          transferGroupId: target.transferGroupId,
+          entries: [single],
+          createdAt: Date.now(),
+        };
+      }
+      const pair = createTransferPair(draft, makeUniqueId('tr'), target.transferGroupId);
+      return {
+        opId: makeUniqueId('op'),
+        type: 'updateByGroupOrId',
+        transferGroupId: target.transferGroupId,
+        entries: pair,
+        createdAt: Date.now(),
+      };
+    }
+
+    const updated: JournalEntry = {
+      id: target.id,
+      year: draft.year,
+      month: draft.month,
+      day: draft.day,
+      code: draft.code,
+      deposit: draft.mode === 'deposit' ? draft.amount : 0,
+      withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
+      desc: cleanDesc,
+      memo: cleanMemo,
+      sortKey: generateSortKey(draft.month, draft.day, draft.code),
+      transferGroupId: '',
+    };
+    return {
+      opId: makeUniqueId('op'),
+      type: 'updateByGroupOrId',
+      entryId: target.id,
+      entries: [updated],
+      createdAt: Date.now(),
+    };
+  }
+
+  if (draft.mode === 'transfer') {
+    const pair = createTransferPair(draft, makeUniqueId('tr'), makeUniqueId('grp'));
+    return {
+      opId: makeUniqueId('op'),
+      type: 'addEntries',
+      entries: pair,
+      createdAt: Date.now(),
+    };
+  }
+
+  const created: JournalEntry = {
+    id: makeUniqueId('gs'),
+    year: draft.year,
+    month: draft.month,
+    day: draft.day,
+    code: draft.code,
+    deposit: draft.mode === 'deposit' ? draft.amount : 0,
+    withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
+    desc: cleanDesc,
+    memo: cleanMemo,
+    sortKey: generateSortKey(draft.month, draft.day, draft.code),
+    transferGroupId: '',
+  };
+  return {
+    opId: makeUniqueId('op'),
+    type: 'addEntries',
+    entries: [created],
+    createdAt: Date.now(),
+  };
+}
+
+export function buildDeleteSyncOp(target: JournalEntry): PendingSyncOp {
+  return {
+    opId: makeUniqueId('op'),
+    type: 'deleteByGroupOrId',
+    entryId: target.id,
+    transferGroupId: target.transferGroupId || '',
+    createdAt: Date.now(),
+  };
+}

@@ -8,6 +8,7 @@ import type {
   LedgerBackupPayload,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
+import type { PendingSyncOp } from '../utils/syncQueue';
 import type { LedgerRepository } from './LedgerRepository';
 
 export interface GoogleSheetsConfig {
@@ -222,10 +223,69 @@ export class GoogleSheetsRepository implements LedgerRepository {
   async deleteEntry(entryId: string): Promise<JournalEntry[]> {
     const entries = await this.getEntries();
     const target = entries.find((e) => e.id === entryId);
+    return this.deleteEntryWithGroup(entryId, target?.transferGroupId || '');
+  }
+
+  async deleteEntryWithGroup(entryId: string, transferGroupId = ''): Promise<JournalEntry[]> {
     return this.postMutate({
       action: 'deleteByGroupOrId',
       entryId,
-      transferGroupId: target?.transferGroupId || '',
+      transferGroupId,
+    });
+  }
+
+  /**
+   * 대기열(Outbox)에 쌓인 여러 작업을 1회 요청(batchSync)으로 시트에 반영합니다.
+   * 기존 버전의 Code.gs(batchSync 미지원)인 경우 자동으로 개별 요청으로 안전 폴백합니다.
+   */
+  async flushBatch(ops: readonly PendingSyncOp[]): Promise<JournalEntry[]> {
+    if (ops.length === 0) {
+      return this.getEntries();
+    }
+
+    if (ops.length === 1) {
+      return this.runSingleOp(ops[0]);
+    }
+
+    try {
+      return await this.postMutate({
+        action: 'batchSync',
+        ops: ops.map((op) => ({
+          type: op.type,
+          entryId: 'entryId' in op ? op.entryId ?? '' : '',
+          transferGroupId: 'transferGroupId' in op ? op.transferGroupId ?? '' : '',
+          entries: 'entries' in op ? op.entries : [],
+        })),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      if (message.includes('지원하지 않는 POST action')) {
+        let latest: JournalEntry[] = [];
+        for (const op of ops) {
+          latest = await this.runSingleOp(op);
+        }
+        return latest;
+      }
+      throw err;
+    }
+  }
+
+  private async runSingleOp(op: PendingSyncOp): Promise<JournalEntry[]> {
+    if (op.type === 'addEntries') {
+      return this.postMutate({ action: 'addEntries', entries: op.entries });
+    }
+    if (op.type === 'updateByGroupOrId') {
+      return this.postMutate({
+        action: 'updateByGroupOrId',
+        entryId: op.entryId ?? '',
+        transferGroupId: op.transferGroupId ?? '',
+        entries: op.entries,
+      });
+    }
+    return this.postMutate({
+      action: 'deleteByGroupOrId',
+      entryId: op.entryId ?? '',
+      transferGroupId: op.transferGroupId ?? '',
     });
   }
 

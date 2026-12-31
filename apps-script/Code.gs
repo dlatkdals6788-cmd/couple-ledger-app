@@ -35,6 +35,21 @@ function doPost(e) {
     verifyPin_(body.pin || '');
 
     const action = body.action;
+    if (action === 'batchSync') {
+      const ops = Array.isArray(body.ops) ? body.ops : [];
+      ops.forEach(function (op) {
+        if (!op || !op.type) return;
+        if (op.type === 'addEntries') {
+          appendEntries_(op.entries || []);
+        } else if (op.type === 'updateByGroupOrId') {
+          deleteByGroupOrId_(op.entryId || '', op.transferGroupId || '');
+          appendEntries_(op.entries || []);
+        } else if (op.type === 'deleteByGroupOrId') {
+          deleteByGroupOrId_(op.entryId || '', op.transferGroupId || '');
+        }
+      });
+      return jsonResponse_({ ok: true, entries: readAllEntries_() });
+    }
     if (action === 'addEntries') {
       appendEntries_(body.entries || []);
       return jsonResponse_({ ok: true, entries: readAllEntries_() });
@@ -237,6 +252,7 @@ function readAllPcPlans_() {
 }
 
 function appendEntries_(entries) {
+  if (!entries || entries.length === 0) return;
   const ss = getTargetSpreadsheet_();
   const codeMaster = readCodeMaster_();
   const nameByCode = {};
@@ -244,13 +260,12 @@ function appendEntries_(entries) {
     nameByCode[c.code] = c.name;
   });
 
+  const groupedByYear = {};
   entries.forEach(function (entry) {
-    const sheet = ss.getSheetByName(entry.year + '사용일지');
-    if (!sheet) {
-      throw new Error(entry.year + '사용일지 탭을 찾을 수 없습니다.');
-    }
+    const key = String(entry.year);
+    if (!groupedByYear[key]) groupedByYear[key] = [];
     const typeName = nameByCode[entry.code] || entry.code;
-    sheet.appendRow([
+    groupedByYear[key].push([
       typeName,
       entry.month,
       entry.day,
@@ -263,6 +278,16 @@ function appendEntries_(entries) {
       entry.id || '',
       entry.transferGroupId || '',
     ]);
+  });
+
+  Object.keys(groupedByYear).forEach(function (yearKey) {
+    const sheet = ss.getSheetByName(yearKey + '사용일지');
+    if (!sheet) {
+      throw new Error(yearKey + '사용일지 탭을 찾을 수 없습니다.');
+    }
+    const rowsToAdd = groupedByYear[yearKey];
+    const startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, rowsToAdd.length, 11).setValues(rowsToAdd);
   });
 }
 
