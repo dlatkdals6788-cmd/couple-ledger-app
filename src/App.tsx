@@ -532,7 +532,7 @@ export default function App() {
 
         <main
           ref={mainScrollRef}
-          className={`flex-1 min-h-0 w-full max-w-2xl mx-auto ${
+          className={`flex-1 min-h-0 w-full max-w-2xl mx-auto bg-[#f2f2f7] dark:bg-black ${
             activeTab === 'ledger' ? 'overflow-hidden' : 'overflow-y-auto md:pb-8'
           }`}
         >

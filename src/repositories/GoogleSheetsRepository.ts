@@ -58,9 +58,22 @@ export class GoogleSheetsRepository implements LedgerRepository {
       url.searchParams.set('pin', this.config.pin);
     }
 
-    const res = await this.fetchImpl(url.toString(), { method: 'GET' });
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url.toString(), { method: 'GET' });
+    } catch {
+      throw new Error(
+        '시트 서버에 연결할 수 없습니다. Apps Script [배포 관리]에서 액세스 권한이 "모든 사용자"인지 확인해 주세요.',
+      );
+    }
     if (!res.ok) {
       throw new Error(`시트 조회 실패 (HTTP ${res.status})`);
+    }
+    const contentType = res.headers?.get?.('content-type') ?? '';
+    if (res.url?.includes('accounts.google.com') || contentType.includes('text/html')) {
+      throw new Error(
+        'Google 로그인 화면으로 연결되었습니다. Apps Script [배포 관리]에서 액세스 권한을 "모든 사용자"로 변경해 주세요.',
+      );
     }
     const data = (await res.json()) as BootstrapResponse;
     if (!data.ok) {
@@ -70,11 +83,18 @@ export class GoogleSheetsRepository implements LedgerRepository {
   }
 
   private async postMutate(body: Record<string, unknown>): Promise<JournalEntry[]> {
-    const res = await this.fetchImpl(this.config.webAppUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ ...body, pin: this.config.pin ?? '' }),
-    });
+    let res: Response;
+    try {
+      res = await this.fetchImpl(this.config.webAppUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...body, pin: this.config.pin ?? '' }),
+      });
+    } catch {
+      throw new Error(
+        '시트 저장 요청이 차단되었습니다. Apps Script [배포 관리]에서 액세스 권한이 "모든 사용자"인지 확인해 주세요.',
+      );
+    }
     if (!res.ok) {
       throw new Error(`시트 저장 실패 (HTTP ${res.status})`);
     }
