@@ -20,6 +20,8 @@ import type {
 } from './types/ledger';
 import { pad2 } from './utils/format';
 import {
+  buildSpouseShareLink,
+  consumeSharedSheetUrlFromQuery,
   loadSheetsConnection,
   saveSheetsConnection,
   type SavedSheetsConnection,
@@ -155,6 +157,34 @@ export default function App() {
   useEffect(() => {
     void loadFromRepository(activeRepository, sheetsConfig.mode === 'sheets');
   }, [activeRepository, sheetsConfig.mode, loadFromRepository]);
+
+  useEffect(() => {
+    const sharedUrl = consumeSharedSheetUrlFromQuery();
+    if (!sharedUrl) return;
+    setSheetsConfig((prev) => {
+      if (prev.mode === 'sheets' && prev.webAppUrl === sharedUrl) return prev;
+      const updated: SavedSheetsConnection = {
+        ...prev,
+        mode: 'local',
+        webAppUrl: sharedUrl,
+      };
+      saveSheetsConnection(updated);
+      return updated;
+    });
+    setActiveTab('settings');
+    showToast('공유된 시트 URL이 입력되었습니다. 접속 암호(PIN)를 넣고 연결하세요!');
+  }, [showToast]);
+
+  const handleCopyShareLink = async () => {
+    if (!sheetsConfig.webAppUrl) return;
+    const shareUrl = buildSpouseShareLink(sheetsConfig.webAppUrl);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast('배우자용 연결 링크를 복사했습니다! 카톡으로 보내주세요.');
+    } catch {
+      showToast('링크 복사에 실패했습니다. 설정의 URL을 직접 복사해 주세요.', 'err');
+    }
+  };
 
   const handleConnectSheets = async (webAppUrl: string, pin: string) => {
     if (!webAppUrl.startsWith('https://')) {
@@ -365,7 +395,7 @@ export default function App() {
                   : 'text-[#8e8e93] dark:text-[#98989d]'
               }`}
             >
-              {isSheetsConnected ? 'Google 시트 사본 연결됨' : '더미 데이터 테스트 중'}
+              {isSheetsConnected ? 'Google 시트 연결됨' : '더미 데이터 테스트 중'}
             </div>
           </div>
 
@@ -532,6 +562,7 @@ export default function App() {
               onConnectSheets={handleConnectSheets}
               onSyncSheets={handleSyncSheets}
               onDisconnectSheets={handleDisconnectSheets}
+              onCopyShareLink={handleCopyShareLink}
               onExportJson={handleExportJson}
               onImportJson={handleImportJson}
               onExportCsv={handleExportCsv}

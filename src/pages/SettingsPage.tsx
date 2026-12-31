@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
+  Copy,
   Download,
   Lock,
   Moon,
@@ -27,6 +28,7 @@ interface SettingsPageProps {
   onConnectSheets: (webAppUrl: string, pin: string) => Promise<void>;
   onSyncSheets: () => Promise<void>;
   onDisconnectSheets: () => Promise<void>;
+  onCopyShareLink: () => Promise<void>;
   onExportJson: () => Promise<void>;
   onImportJson: (file: File) => Promise<void>;
   onExportCsv: () => void;
@@ -35,7 +37,7 @@ interface SettingsPageProps {
 }
 
 /**
- * ④ 설정: 화면 테마 · Google 시트 사본 연동 · 코드마스터(읽기 전용) · JSON/CSV 백업 · 더미 초기화
+ * ④ 설정: 화면 테마 · Google 시트 연동 · 코드마스터(읽기 전용) · JSON/CSV 백업 · 더미 초기화
  */
 export function SettingsPage({
   year,
@@ -49,6 +51,7 @@ export function SettingsPage({
   onConnectSheets,
   onSyncSheets,
   onDisconnectSheets,
+  onCopyShareLink,
   onExportJson,
   onImportJson,
   onExportCsv,
@@ -114,10 +117,10 @@ export function SettingsPage({
         </div>
       </section>
 
-      {/* 4단계: Google 시트 사본 연동 패널 */}
+      {/* 4단계: Google 시트 연동 패널 */}
       <section className="space-y-1.5">
         <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
-          <span>Google 시트 사본 연동</span>
+          <span>Google 시트 연동</span>
           <span
             className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
               isSheetsConnected
@@ -125,7 +128,7 @@ export function SettingsPage({
                 : 'bg-[#e5e5ea] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
             }`}
           >
-            {isSheetsConnected ? '사본 시트 연결됨' : '로컬 더미 모드'}
+            {isSheetsConnected ? '시트 연결됨' : '로컬 더미 모드'}
           </span>
         </div>
 
@@ -157,7 +160,7 @@ export function SettingsPage({
           {/* 웹앱 URL 입력 */}
           <label className="px-4 py-3 flex flex-col gap-1.5">
             <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
-              Apps Script 웹앱 URL (사본 시트 배포 주소)
+              Apps Script 웹앱 URL
             </span>
             <input
               type="url"
@@ -182,7 +185,7 @@ export function SettingsPage({
             />
           </label>
 
-          {/* 연결 / 동기화 / 해제 버튼 */}
+          {/* 연결 / 동기화 / 공유 링크 / 해제 버튼 */}
           <div className="p-3 space-y-2">
             {!isSheetsConnected ? (
               <button
@@ -191,31 +194,41 @@ export function SettingsPage({
                 onClick={() => void handleConnectSubmit()}
                 className="w-full py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs cursor-pointer disabled:opacity-40"
               >
-                {connecting ? '연결 확인 중...' : '연결 테스트 및 사본 시트 연결'}
+                {connecting ? '연결 확인 중...' : '연결 테스트 및 시트 연결'}
               </button>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => void onSyncSheets()}
+                    className="py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    <span>{syncing ? '동기화 중...' : '시트 새로고침'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={() => void onDisconnectSheets()}
+                    className="py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#ff3b30] dark:text-[#ff453a] font-semibold text-xs cursor-pointer"
+                  >
+                    연결 해제 (더미로)
+                  </button>
+                </div>
                 <button
                   type="button"
-                  disabled={syncing}
-                  onClick={() => void onSyncSheets()}
-                  className="py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  onClick={() => void onCopyShareLink()}
+                  className="w-full py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#007aff] dark:text-[#409cff] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  <span>{syncing ? '동기화 중...' : '시트 새로고침'}</span>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>배우자(와이프)용 빠른 연결 링크 복사</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={syncing}
-                  onClick={() => void onDisconnectSheets()}
-                  className="py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#ff3b30] dark:text-[#ff453a] font-semibold text-xs cursor-pointer"
-                >
-                  연결 해제 (더미로)
-                </button>
-              </div>
+              </>
             )}
             <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
-              ※ 반드시 원본이 아닌 <strong>가계부_사본_테스트</strong> 시트 주소로 먼저 테스트하세요.
+              ※ 처음에는 사본 시트로 먼저 테스트하신 뒤, 실사용 시트로 전환하는 것을 권장합니다.
               URL과 암호는 이 기기 브라우저에만 저장됩니다.
             </p>
           </div>

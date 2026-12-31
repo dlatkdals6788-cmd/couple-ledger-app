@@ -81,13 +81,22 @@ function getTargetSpreadsheet_() {
   return active;
 }
 
+const DEFAULT_CODE_MASTER = [
+  { code: 'A', name: '저금통장', group: '공동 통장', memo: '토스(TOGETHER)', active: true, sortOrder: 1 },
+  { code: 'B', name: '여행통장', group: '공동 통장', memo: '토스(행복하자)', active: true, sortOrder: 2 },
+  { code: 'C', name: '생활비현금', group: '공동 통장', memo: '카카오(생활비)', active: true, sortOrder: 3 },
+  { code: 'D', name: '비상금', group: '공동 통장', memo: '토스(TOGETHER 보관)', active: true, sortOrder: 4 },
+  { code: 'E', name: '적금', group: '저축 · 투자', memo: '적금 계좌', active: true, sortOrder: 5 },
+  { code: 'F', name: '투자', group: '저축 · 투자', memo: '투자 계좌', active: true, sortOrder: 6 },
+];
+
 /**
- * [코드마스터] 탭 읽기 (열 순서: 유형구분, 유형, 그룹, 메모, 사용여부, 정렬순서)
+ * [코드마스터] 탭 읽기 (탭이 아직 없으면 기본 A~F 매핑 사용)
  */
 function readCodeMaster_() {
   const ss = getTargetSpreadsheet_();
   const sheet = ss.getSheetByName(CODE_MASTER_SHEET);
-  if (!sheet) return [];
+  if (!sheet) return DEFAULT_CODE_MASTER;
   const rows = sheet.getDataRange().getValues();
   const list = [];
   for (let i = 1; i < rows.length; i++) {
@@ -102,7 +111,7 @@ function readCodeMaster_() {
       sortOrder: Number(r[5]) || i,
     });
   }
-  return list;
+  return list.length > 0 ? list : DEFAULT_CODE_MASTER;
 }
 
 /**
