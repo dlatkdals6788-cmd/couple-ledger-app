@@ -11,6 +11,12 @@ import type {
   PcMonthlyPlanItem,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
+import type {
+  CodeGroupItem,
+  CodeDetailItem,
+  FixedExpenseItem,
+  PlanItemMaster,
+} from '../types/master';
 import type { LedgerRepository } from './LedgerRepository';
 
 export interface SupabaseRepoConfig {
@@ -81,6 +87,14 @@ function translateSupabaseError(err: unknown): Error {
   }
   if (lower.includes('email not confirmed')) {
     return new Error('이메일 인증이 완료되지 않았습니다. Supabase Users에서 Auto Confirm 상태를 확인해 주세요.');
+  }
+  if (
+    lower.includes('could not find the table') ||
+    (lower.includes('relation') && lower.includes('does not exist'))
+  ) {
+    return new Error(
+      '확장 테이블이 아직 없습니다. Supabase SQL Editor에서 [20270101_코드_기준정보_확장] 쿼리를 먼저 실행해 주세요.',
+    );
   }
   if (lower.includes('row-level security') || lower.includes('permission denied')) {
     return new Error(
@@ -574,5 +588,299 @@ export class SupabaseRepository implements LedgerRepository {
 
   async resetToSeed(): Promise<void> {
     throw new Error('실제 Supabase DB에서는 더미 데이터 초기화를 허용하지 않습니다.');
+  }
+
+  // --------------------------------------------------------------------------
+  // 공통코드 관리 (tb_code_group / tb_code_detail) — PC 전용
+  // --------------------------------------------------------------------------
+  async getCodeGroups(): Promise<CodeGroupItem[]> {
+    const { data, error } = await this.client
+      .from('tb_code_group')
+      .select(
+        'group_code, group_name, description, attr1_label, attr2_label, attr3_label, attr4_label, ref_group_code, system_yn, active_yn, sort_order',
+      )
+      .order('sort_order', { ascending: true })
+      .order('group_code', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+      groupCode: String(r.group_code ?? ''),
+      groupName: String(r.group_name ?? ''),
+      description: String(r.description ?? ''),
+      attr1Label: String(r.attr1_label ?? ''),
+      attr2Label: String(r.attr2_label ?? ''),
+      attr3Label: String(r.attr3_label ?? ''),
+      attr4Label: String(r.attr4_label ?? ''),
+      refGroupCode: String(r.ref_group_code ?? ''),
+      systemYn: String(r.system_yn ?? 'N').toUpperCase() === 'Y',
+      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_order) || 1,
+    }));
+  }
+
+  async saveCodeGroup(item: CodeGroupItem): Promise<void> {
+    const code = item.groupCode.trim().toUpperCase();
+    if (!code || !item.groupName.trim()) {
+      throw new Error('그룹 코드와 그룹명을 모두 입력해 주세요.');
+    }
+    const { error } = await this.client.from('tb_code_group').upsert(
+      [
+        {
+          group_code: code,
+          group_name: item.groupName.trim(),
+          description: item.description.trim(),
+          attr1_label: item.attr1Label.trim(),
+          attr2_label: item.attr2Label.trim(),
+          attr3_label: item.attr3Label.trim(),
+          attr4_label: item.attr4Label.trim(),
+          ref_group_code: item.refGroupCode.trim() || null,
+          system_yn: item.systemYn ? 'Y' : 'N',
+          active_yn: item.active ? 'Y' : 'N',
+          sort_order: Number(item.sortOrder) || 1,
+        },
+      ],
+      { onConflict: 'group_code' },
+    );
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async deleteCodeGroup(groupCode: string): Promise<void> {
+    const { error } = await this.client
+      .from('tb_code_group')
+      .delete()
+      .eq('group_code', groupCode);
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async getCodeDetails(groupCode?: string): Promise<CodeDetailItem[]> {
+    let query = this.client
+      .from('tb_code_detail')
+      .select(
+        'group_code, code, code_name, attr1, attr2, attr3, attr4, ref_group_code, ref_code, memo, active_yn, sort_order',
+      );
+    if (groupCode) {
+      query = query.eq('group_code', groupCode);
+    }
+    const { data, error } = await query
+      .order('group_code', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .order('code', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+      groupCode: String(r.group_code ?? ''),
+      code: String(r.code ?? ''),
+      codeName: String(r.code_name ?? ''),
+      attr1: String(r.attr1 ?? ''),
+      attr2: String(r.attr2 ?? ''),
+      attr3: String(r.attr3 ?? ''),
+      attr4: String(r.attr4 ?? ''),
+      refGroupCode: String(r.ref_group_code ?? ''),
+      refCode: String(r.ref_code ?? ''),
+      memo: String(r.memo ?? ''),
+      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_order) || 1,
+    }));
+  }
+
+  async saveCodeDetail(item: CodeDetailItem): Promise<void> {
+    if (!item.groupCode.trim() || !item.code.trim() || !item.codeName.trim()) {
+      throw new Error('그룹 코드, 상세 코드, 코드명을 모두 입력해 주세요.');
+    }
+    const { error } = await this.client.from('tb_code_detail').upsert(
+      [
+        {
+          group_code: item.groupCode.trim(),
+          code: item.code.trim().toUpperCase(),
+          code_name: item.codeName.trim(),
+          attr1: item.attr1.trim(),
+          attr2: item.attr2.trim(),
+          attr3: item.attr3.trim(),
+          attr4: item.attr4.trim(),
+          ref_group_code: item.refGroupCode.trim(),
+          ref_code: item.refCode.trim(),
+          memo: item.memo.trim(),
+          active_yn: item.active ? 'Y' : 'N',
+          sort_order: Number(item.sortOrder) || 1,
+        },
+      ],
+      { onConflict: 'group_code,code' },
+    );
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async deleteCodeDetail(groupCode: string, code: string): Promise<void> {
+    const { error } = await this.client
+      .from('tb_code_detail')
+      .delete()
+      .eq('group_code', groupCode)
+      .eq('code', code);
+    if (error) throw translateSupabaseError(error);
+  }
+
+  // --------------------------------------------------------------------------
+  // 기준정보 관리 (tb_account / tb_opening / tb_plan_item_master / tb_fixed_expense_item)
+  // --------------------------------------------------------------------------
+  async saveAccountMaster(item: CodeMasterItem): Promise<void> {
+    const code = item.code.trim().toUpperCase();
+    if (!code || !item.name.trim()) {
+      throw new Error('통장 코드와 통장명을 모두 입력해 주세요.');
+    }
+    const { error } = await this.client.from('tb_account').upsert(
+      [
+        {
+          code,
+          name: item.name.trim(),
+          group_name: item.group,
+          memo: item.memo.trim(),
+          active_yn: item.active ? 'Y' : 'N',
+          sort_order: Number(item.sortOrder) || 1,
+        },
+      ],
+      { onConflict: 'code' },
+    );
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async saveOpeningBalance(item: OpeningBalanceItem & { note?: string }): Promise<void> {
+    if (!item.code.trim()) {
+      throw new Error('통장 코드를 선택해 주세요.');
+    }
+    const { error } = await this.client.from('tb_opening').upsert(
+      [
+        {
+          account_code: item.code.trim(),
+          base_year: Number(item.year),
+          base_month: Number(item.month),
+          opening_amount: Math.round(Number(item.amount) || 0),
+          note: (item.note ?? '').trim(),
+        },
+      ],
+      { onConflict: 'account_code,base_year,base_month' },
+    );
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async deleteOpeningBalance(code: string, year: number, month: number): Promise<void> {
+    const { error } = await this.client
+      .from('tb_opening')
+      .delete()
+      .eq('account_code', code)
+      .eq('base_year', year)
+      .eq('base_month', month);
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async getPlanItemMasters(): Promise<PlanItemMaster[]> {
+    const { data, error } = await this.client
+      .from('tb_plan_item_master')
+      .select(
+        'item_code, owner_code, owner_name, item_name, sign_code, mobile_group_code, mobile_visible_yn, calc_type_code, start_ym, end_ym, memo, active_yn, sort_order',
+      )
+      .order('owner_name', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .order('item_code', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+      itemCode: String(r.item_code ?? ''),
+      ownerCode: String(r.owner_code ?? 'SANGMIN'),
+      ownerName: r.owner_name === '은지' ? '은지' : '상민',
+      itemName: String(r.item_name ?? ''),
+      signCode: r.sign_code === 'IN' ? 'IN' : 'OUT',
+      mobileGroupCode: String(r.mobile_group_code ?? 'CARD'),
+      mobileVisible: String(r.mobile_visible_yn ?? 'Y').toUpperCase() !== 'N',
+      calcTypeCode: String(r.calc_type_code ?? 'NONE'),
+      startYm: String(r.start_ym ?? '2025-01'),
+      endYm: String(r.end_ym ?? ''),
+      memo: String(r.memo ?? ''),
+      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_order) || 1,
+    }));
+  }
+
+  async savePlanItemMaster(item: PlanItemMaster): Promise<void> {
+    const itemCode = item.itemCode.trim().toUpperCase();
+    if (!itemCode || !item.itemName.trim()) {
+      throw new Error('항목 코드와 항목명을 모두 입력해 주세요.');
+    }
+    const { error } = await this.client.from('tb_plan_item_master').upsert(
+      [
+        {
+          item_code: itemCode,
+          owner_code: item.ownerCode || (item.ownerName === '은지' ? 'EUNJI' : 'SANGMIN'),
+          owner_name: item.ownerName,
+          item_name: item.itemName.trim(),
+          sign_code: item.signCode,
+          mobile_group_code: item.mobileGroupCode || 'CARD',
+          mobile_visible_yn: item.mobileVisible ? 'Y' : 'N',
+          calc_type_code: item.calcTypeCode || 'NONE',
+          start_ym: item.startYm.trim() || '2025-01',
+          end_ym: item.endYm.trim(),
+          memo: item.memo.trim(),
+          active_yn: item.active ? 'Y' : 'N',
+          sort_order: Number(item.sortOrder) || 1,
+        },
+      ],
+      { onConflict: 'item_code' },
+    );
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async deletePlanItemMaster(itemCode: string): Promise<void> {
+    const { error } = await this.client
+      .from('tb_plan_item_master')
+      .delete()
+      .eq('item_code', itemCode);
+    if (error) throw translateSupabaseError(error);
+  }
+
+  async getFixedExpenseItems(): Promise<FixedExpenseItem[]> {
+    const { data, error } = await this.client
+      .from('tb_fixed_expense_item')
+      .select(
+        'id, plan_item_code, sub_item_name, category_code, default_amount, memo, active_yn, sort_order',
+      )
+      .order('plan_item_code', { ascending: true })
+      .order('sort_order', { ascending: true })
+      .order('id', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+      id: Number(r.id),
+      planItemCode: String(r.plan_item_code ?? ''),
+      subItemName: String(r.sub_item_name ?? ''),
+      categoryCode: String(r.category_code ?? 'ETC'),
+      defaultAmount: Number(r.default_amount) || 0,
+      memo: String(r.memo ?? ''),
+      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_order) || 1,
+    }));
+  }
+
+  async saveFixedExpenseItem(item: FixedExpenseItem): Promise<void> {
+    if (!item.planItemCode.trim() || !item.subItemName.trim()) {
+      throw new Error('연결 월정산 항목과 세부 항목명을 모두 입력해 주세요.');
+    }
+    const row = {
+      plan_item_code: item.planItemCode.trim(),
+      sub_item_name: item.subItemName.trim(),
+      category_code: item.categoryCode || 'ETC',
+      default_amount: Math.max(0, Math.round(Number(item.defaultAmount) || 0)),
+      memo: item.memo.trim(),
+      active_yn: item.active ? 'Y' : 'N',
+      sort_order: Number(item.sortOrder) || 1,
+    };
+    if (item.id) {
+      const { error } = await this.client
+        .from('tb_fixed_expense_item')
+        .update(row)
+        .eq('id', item.id);
+      if (error) throw translateSupabaseError(error);
+    } else {
+      const { error } = await this.client.from('tb_fixed_expense_item').insert([row]);
+      if (error) throw translateSupabaseError(error);
+    }
+  }
+
+  async deleteFixedExpenseItem(id: number): Promise<void> {
+    const { error } = await this.client.from('tb_fixed_expense_item').delete().eq('id', id);
+    if (error) throw translateSupabaseError(error);
   }
 }

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, Plus, RefreshCw, Settings, Wallet } from 'lucide-react';
+import { BarChart3, CalendarDays, Database, Plus, RefreshCw, Settings, Tags, Wallet } from 'lucide-react';
 import { DayDetailSheet } from './components/DayDetailSheet';
 import { EntryModal } from './components/EntryModal';
 import { parseAndValidateBackupJson } from './domain/backup';
 import { exportEntriesToCsv, importEntriesFromCsv } from './domain/csv';
 import { AssetsPage } from './pages/AssetsPage';
+import { CodeManagePage } from './pages/CodeManagePage';
 import { LedgerCalendarPage } from './pages/LedgerCalendarPage';
+import { MasterDataPage } from './pages/MasterDataPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatsPage } from './pages/StatsPage';
 import { GoogleSheetsRepository } from './repositories/GoogleSheetsRepository';
@@ -57,15 +59,20 @@ import {
   type ThemeMode,
 } from './utils/theme';
 
-type AppTab = 'ledger' | 'assets' | 'stats' | 'settings';
+type AppTab = 'ledger' | 'assets' | 'stats' | 'settings' | 'master' | 'codes';
 
 const localRepository = new LocalStorageRepository();
 
-const NAV_ITEMS: readonly { key: AppTab; label: string; icon: typeof CalendarDays }[] = [
+const NAV_ITEMS: readonly { key: 'ledger' | 'assets' | 'stats' | 'settings'; label: string; icon: typeof CalendarDays }[] = [
   { key: 'ledger', label: '가계부', icon: CalendarDays },
   { key: 'assets', label: '자산', icon: Wallet },
   { key: 'stats', label: '통계', icon: BarChart3 },
   { key: 'settings', label: '설정', icon: Settings },
+];
+
+const PC_ADMIN_ITEMS: readonly { key: 'master' | 'codes'; label: string; icon: typeof Database }[] = [
+  { key: 'master', label: '기준정보 관리', icon: Database },
+  { key: 'codes', label: '공통코드 관리', icon: Tags },
 ];
 
 function triggerDownload(filename: string, content: string, mimeType: string) {
@@ -921,7 +928,11 @@ export default function App() {
         ? '자산'
         : activeTab === 'stats'
           ? '통계'
-          : '설정';
+          : activeTab === 'master'
+            ? '기준정보'
+            : activeTab === 'codes'
+              ? '코드관리'
+              : '설정';
 
   return (
     <div className="min-h-[100dvh] pt-[var(--ios-top-edge,0px)] md:pt-0 md:h-[100dvh] md:overflow-hidden bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
@@ -959,6 +970,32 @@ export default function App() {
                     setActiveTab(key);
                     setDaySheetOpen(false);
                     if (key === 'assets') setSelectedAssetCode(null);
+                    scrollToTop();
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer transition ${
+                    active
+                      ? 'bg-[#e5f1ff] dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff]'
+                      : 'text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+
+            <div className="pt-3 pb-1 px-3 text-[11px] font-semibold text-[#8e8e93] dark:text-[#98989d]">
+              PC 관리
+            </div>
+            {PC_ADMIN_ITEMS.map(({ key, label, icon: Icon }) => {
+              const active = activeTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(key);
+                    setDaySheetOpen(false);
                     scrollToTop();
                   }}
                   className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer transition ${
@@ -1080,7 +1117,9 @@ export default function App() {
 
         <main
           ref={mainScrollRef}
-          className="flex-1 flex flex-col md:block md:min-h-0 w-full max-w-2xl mx-auto bg-[#f2f2f7] dark:bg-black md:overflow-y-auto md:pb-8"
+          className={`flex-1 flex flex-col md:block md:min-h-0 w-full mx-auto bg-[#f2f2f7] dark:bg-black md:overflow-y-auto md:pb-8 ${
+            activeTab === 'master' || activeTab === 'codes' ? 'max-w-6xl' : 'max-w-2xl'
+          }`}
         >
           {activeTab === 'ledger' && (
             <LedgerCalendarPage
@@ -1125,6 +1164,33 @@ export default function App() {
               pcPlans={pcPlans}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
+            />
+          )}
+
+          {activeTab === 'master' && (
+            <MasterDataPage
+              repository={
+                isSupabaseConnected && activeRepository instanceof SupabaseRepository
+                  ? activeRepository
+                  : null
+              }
+              codeMaster={codeMaster}
+              openingBalances={openingBalances}
+              onRefreshLedger={async () => {
+                await loadFromRepository(activeRepository, false, { silent: true });
+              }}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === 'codes' && (
+            <CodeManagePage
+              repository={
+                isSupabaseConnected && activeRepository instanceof SupabaseRepository
+                  ? activeRepository
+                  : null
+              }
+              onNotify={showToast}
             />
           )}
 
