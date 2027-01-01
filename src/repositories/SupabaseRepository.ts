@@ -12,8 +12,8 @@ import type {
   PcMonthlySettlementPlan,
 } from '../types/ledger';
 import type {
-  CodeGroupItem,
   CodeDetailItem,
+  CodeGroupItem,
   FixedExpenseItem,
   PlanItemMaster,
 } from '../types/master';
@@ -26,47 +26,49 @@ export interface SupabaseRepoConfig {
   sessionOnly?: boolean;
 }
 
-export interface SupabaseAccountRow {
-  code: string;
-  name: string;
-  group_name: string;
-  memo: string;
-  active_yn: 'Y' | 'N' | string;
-  sort_order: number;
+export interface TbAcctMstRow {
+  acct_cd: string;
+  acct_nm: string;
+  acct_grp_cd?: string;
+  acct_grp_nm: string;
+  memo_txt: string;
+  use_yn: 'Y' | 'N' | string;
+  sort_no: number;
 }
 
-export interface SupabaseOpeningRow {
-  account_code: string;
-  base_year: number;
-  base_month: number;
-  opening_amount: number | string;
-  note?: string;
+export interface TbAcctOpenInfoRow {
+  acct_cd: string;
+  base_yr: number;
+  base_mm: number;
+  open_amt: number | string;
+  note_txt?: string;
 }
 
-export interface SupabaseJournalRow {
-  id: string;
-  year: number;
-  month: number;
-  day: number;
-  account_code: string;
-  deposit: number | string;
-  withdraw: number | string;
-  desc_text: string;
-  memo: string;
-  transfer_group_id: string;
+export interface TbJrnlInfoRow {
+  jrnl_id: string;
+  jrnl_yr: number;
+  jrnl_mm: number;
+  jrnl_dd: number;
+  acct_cd: string;
+  dep_amt: number | string;
+  wdr_amt: number | string;
+  desc_txt: string;
+  memo_txt: string;
+  tr_grp_id: string;
   sort_key: string;
-  created_by?: string;
-  deleted_yn: 'Y' | 'N' | string;
+  reg_user?: string;
+  del_yn: 'Y' | 'N' | string;
 }
 
-export interface SupabaseMonthlyPlanRow {
-  year: number;
-  month: number;
-  owner: '상민' | '은지';
-  item_name: string;
-  sign: 'IN' | 'OUT';
-  amount: number | string;
-  sort_order: number;
+export interface TbPlanMonInfoRow {
+  plan_yr: number;
+  plan_mm: number;
+  owner_nm: '상민' | '은지';
+  item_nm: string;
+  sign_cd: 'IN' | 'OUT';
+  plan_amt: number | string;
+  sort_no: number;
+  item_cd?: string | null;
 }
 
 function makeUniqueId(prefix: string): string {
@@ -93,12 +95,12 @@ function translateSupabaseError(err: unknown): Error {
     (lower.includes('relation') && lower.includes('does not exist'))
   ) {
     return new Error(
-      '확장 테이블이 아직 없습니다. Supabase SQL Editor에서 [20270101_코드_기준정보_확장] 쿼리를 먼저 실행해 주세요.',
+      '표준 테이블(_MST/_DTL/_INFO)이 아직 적용되지 않았습니다. Supabase SQL Editor에서 [20270101_테이블명_표준화] 쿼리를 실행해 주세요.',
     );
   }
   if (lower.includes('row-level security') || lower.includes('permission denied')) {
     return new Error(
-      'DB 접근 권한이 없습니다. Supabase의 tb_allowed_users 테이블에 본인 이메일이 등록되었는지 확인해 주세요.',
+      'DB 접근 권한이 없습니다. Supabase의 TB_USER_AUTH_INFO 테이블에 본인 이메일이 등록되었는지 확인해 주세요.',
     );
   }
   if (lower.includes('failed to fetch') || lower.includes('network')) {
@@ -107,79 +109,82 @@ function translateSupabaseError(err: unknown): Error {
   return new Error(raw || 'Supabase 요청 중 오류가 발생했습니다.');
 }
 
-function mapAccountRow(row: SupabaseAccountRow): CodeMasterItem {
+function mapAcctMstRow(row: TbAcctMstRow): CodeMasterItem {
   const group: AccountGroup =
-    row.group_name === '저축 · 투자' ? '저축 · 투자' : '공동 통장';
+    row.acct_grp_nm === '저축 · 투자' ? '저축 · 투자' : '공동 통장';
   return {
-    code: row.code,
-    name: row.name,
+    code: row.acct_cd,
+    name: row.acct_nm,
     group,
-    memo: row.memo ?? '',
-    active: String(row.active_yn).toUpperCase() !== 'N',
-    sortOrder: Number(row.sort_order) || 1,
+    memo: row.memo_txt ?? '',
+    active: String(row.use_yn).toUpperCase() !== 'N',
+    sortOrder: Number(row.sort_no) || 1,
   };
 }
 
-function mapOpeningRow(row: SupabaseOpeningRow): OpeningBalanceItem {
+function mapOpenInfoRow(row: TbAcctOpenInfoRow): OpeningBalanceItem {
   return {
-    year: Number(row.base_year),
-    month: Number(row.base_month),
-    code: row.account_code,
-    amount: Number(row.opening_amount) || 0,
+    year: Number(row.base_yr),
+    month: Number(row.base_mm),
+    code: row.acct_cd,
+    amount: Number(row.open_amt) || 0,
   };
 }
 
-function mapJournalRow(row: SupabaseJournalRow): JournalEntry {
+function mapJrnlRow(row: TbJrnlInfoRow): JournalEntry {
   return {
-    id: row.id,
-    year: Number(row.year),
-    month: Number(row.month),
-    day: Number(row.day),
-    code: row.account_code,
-    deposit: Number(row.deposit) || 0,
-    withdraw: Number(row.withdraw) || 0,
-    desc: row.desc_text ?? '',
-    memo: row.memo ?? '',
-    sortKey: row.sort_key || generateSortKey(Number(row.month), Number(row.day), row.account_code),
-    transferGroupId: row.transfer_group_id ?? '',
+    id: row.jrnl_id,
+    year: Number(row.jrnl_yr),
+    month: Number(row.jrnl_mm),
+    day: Number(row.jrnl_dd),
+    code: row.acct_cd,
+    deposit: Number(row.dep_amt) || 0,
+    withdraw: Number(row.wdr_amt) || 0,
+    desc: row.desc_txt ?? '',
+    memo: row.memo_txt ?? '',
+    sortKey: row.sort_key || generateSortKey(Number(row.jrnl_mm), Number(row.jrnl_dd), row.acct_cd),
+    transferGroupId: row.tr_grp_id ?? '',
   };
 }
 
-function toJournalRow(entry: JournalEntry, createdBy = ''): SupabaseJournalRow {
+function toJrnlRow(entry: JournalEntry, regUser = ''): TbJrnlInfoRow {
   return {
-    id: entry.id,
-    year: entry.year,
-    month: entry.month,
-    day: entry.day,
-    account_code: entry.code,
-    deposit: Number(entry.deposit) || 0,
-    withdraw: Number(entry.withdraw) || 0,
-    desc_text: entry.desc.trim(),
-    memo: entry.memo.trim(),
-    transfer_group_id: entry.transferGroupId || '',
+    jrnl_id: entry.id,
+    jrnl_yr: entry.year,
+    jrnl_mm: entry.month,
+    jrnl_dd: entry.day,
+    acct_cd: entry.code,
+    dep_amt: Number(entry.deposit) || 0,
+    wdr_amt: Number(entry.withdraw) || 0,
+    desc_txt: entry.desc.trim(),
+    memo_txt: entry.memo.trim(),
+    tr_grp_id: entry.transferGroupId || '',
     sort_key: entry.sortKey || generateSortKey(entry.month, entry.day, entry.code),
-    created_by: createdBy,
-    deleted_yn: 'N',
+    reg_user: regUser,
+    del_yn: 'N',
   };
 }
 
-function mapMonthlyPlanRows(rows: readonly SupabaseMonthlyPlanRow[]): PcMonthlySettlementPlan[] {
-  const bucket = new Map<string, { year: number; month: number; sangmin: PcMonthlyPlanItem[]; eunji: PcMonthlyPlanItem[] }>();
+function mapPlanMonRows(rows: readonly TbPlanMonInfoRow[]): PcMonthlySettlementPlan[] {
+  const bucket = new Map<
+    string,
+    { year: number; month: number; sangmin: PcMonthlyPlanItem[]; eunji: PcMonthlyPlanItem[] }
+  >();
   const sorted = [...rows].sort(
-    (a, b) => a.year - b.year || a.month - b.month || a.sort_order - b.sort_order,
+    (a, b) => a.plan_yr - b.plan_yr || a.plan_mm - b.plan_mm || a.sort_no - b.sort_no,
   );
 
   for (const r of sorted) {
-    const key = `${r.year}-${r.month}`;
+    const key = `${r.plan_yr}-${r.plan_mm}`;
     let target = bucket.get(key);
     if (!target) {
-      target = { year: r.year, month: r.month, sangmin: [], eunji: [] };
+      target = { year: r.plan_yr, month: r.plan_mm, sangmin: [], eunji: [] };
       bucket.set(key, target);
     }
-    const raw = Math.abs(Number(r.amount) || 0);
-    const signed = r.sign === 'IN' ? raw : -raw;
-    const item: PcMonthlyPlanItem = { label: r.item_name, amount: signed };
-    if (r.owner === '상민') {
+    const raw = Math.abs(Number(r.plan_amt) || 0);
+    const signed = r.sign_cd === 'IN' ? raw : -raw;
+    const item: PcMonthlyPlanItem = { label: r.item_nm, amount: signed };
+    if (r.owner_nm === '상민') {
       target.sangmin.push(item);
     } else {
       target.eunji.push(item);
@@ -189,9 +194,6 @@ function mapMonthlyPlanRows(rows: readonly SupabaseMonthlyPlanRow[]): PcMonthlyS
   return Array.from(bucket.values());
 }
 
-/**
- * Supabase client 캐시 (동일 URL/키/모드에서 Auth 세션 인스턴스 중복 생성 방지)
- */
 const clientCache = new Map<string, SupabaseClient>();
 
 function getOrCreateClient(config: SupabaseRepoConfig): SupabaseClient {
@@ -220,10 +222,10 @@ function getOrCreateClient(config: SupabaseRepoConfig): SupabaseClient {
 }
 
 /**
- * Supabase (PostgreSQL) 정식 DB 구현체
- * - tb_account / tb_opening / tb_journal / tb_monthly_plan 직접 연동
- * - 삭제는 deleted_yn='Y' 소프트 삭제로 안전 보존
- * - 모든 변경은 PK(id) / transfer_group_id 기준으로 정확하게 반영
+ * Supabase (PostgreSQL) 정식 DB 구현체 — ERP 표준 명명(_MST / _DTL / _INFO)
+ * - TB_COMM_CODE_MST / TB_COMM_CODE_DTL (공통코드)
+ * - TB_ACCT_MST / TB_ACCT_OPEN_INFO / TB_PLAN_ITEM_MST / TB_FIXED_EXP_MST (기준정보)
+ * - TB_JRNL_INFO / TB_PLAN_MON_INFO / TB_PLAN_CALC_DTL (원장/월정산)
  */
 export class SupabaseRepository implements LedgerRepository {
   private readonly client: SupabaseClient;
@@ -272,49 +274,49 @@ export class SupabaseRepository implements LedgerRepository {
 
   async getCodeMaster(): Promise<readonly CodeMasterItem[]> {
     const { data, error } = await this.client
-      .from('tb_account')
-      .select('code, name, group_name, memo, active_yn, sort_order')
-      .order('sort_order', { ascending: true })
-      .order('code', { ascending: true });
+      .from('tb_acct_mst')
+      .select('acct_cd, acct_nm, acct_grp_cd, acct_grp_nm, memo_txt, use_yn, sort_no')
+      .order('sort_no', { ascending: true })
+      .order('acct_cd', { ascending: true });
     if (error) throw translateSupabaseError(error);
-    return ((data ?? []) as SupabaseAccountRow[]).map(mapAccountRow);
+    return ((data ?? []) as TbAcctMstRow[]).map(mapAcctMstRow);
   }
 
   async getOpeningBalances(): Promise<OpeningBalanceItem[]> {
     const { data, error } = await this.client
-      .from('tb_opening')
-      .select('account_code, base_year, base_month, opening_amount, note')
-      .order('base_year', { ascending: true })
-      .order('base_month', { ascending: true });
+      .from('tb_acct_open_info')
+      .select('acct_cd, base_yr, base_mm, open_amt, note_txt')
+      .order('base_yr', { ascending: true })
+      .order('base_mm', { ascending: true });
     if (error) throw translateSupabaseError(error);
-    return ((data ?? []) as SupabaseOpeningRow[]).map(mapOpeningRow);
+    return ((data ?? []) as TbAcctOpenInfoRow[]).map(mapOpenInfoRow);
   }
 
   async getEntries(): Promise<JournalEntry[]> {
     const { data, error } = await this.client
-      .from('tb_journal')
+      .from('tb_jrnl_info')
       .select(
-        'id, year, month, day, account_code, deposit, withdraw, desc_text, memo, transfer_group_id, sort_key, deleted_yn',
+        'jrnl_id, jrnl_yr, jrnl_mm, jrnl_dd, acct_cd, dep_amt, wdr_amt, desc_txt, memo_txt, tr_grp_id, sort_key, del_yn',
       )
-      .eq('deleted_yn', 'N')
-      .order('year', { ascending: true })
-      .order('month', { ascending: true })
-      .order('day', { ascending: true })
+      .eq('del_yn', 'N')
+      .order('jrnl_yr', { ascending: true })
+      .order('jrnl_mm', { ascending: true })
+      .order('jrnl_dd', { ascending: true })
       .order('sort_key', { ascending: true })
-      .order('id', { ascending: true });
+      .order('jrnl_id', { ascending: true });
     if (error) throw translateSupabaseError(error);
-    return ((data ?? []) as SupabaseJournalRow[]).map(mapJournalRow);
+    return ((data ?? []) as TbJrnlInfoRow[]).map(mapJrnlRow);
   }
 
   async getPcMonthlyPlans(): Promise<PcMonthlySettlementPlan[]> {
     const { data, error } = await this.client
-      .from('tb_monthly_plan')
-      .select('year, month, owner, item_name, sign, amount, sort_order')
-      .order('year', { ascending: true })
-      .order('month', { ascending: true })
-      .order('sort_order', { ascending: true });
+      .from('tb_plan_mon_info')
+      .select('plan_yr, plan_mm, owner_nm, item_nm, sign_cd, plan_amt, sort_no')
+      .order('plan_yr', { ascending: true })
+      .order('plan_mm', { ascending: true })
+      .order('sort_no', { ascending: true });
     if (error) throw translateSupabaseError(error);
-    return mapMonthlyPlanRows((data ?? []) as SupabaseMonthlyPlanRow[]);
+    return mapPlanMonRows((data ?? []) as TbPlanMonInfoRow[]);
   }
 
   async addEntry(draft: EntryDraft): Promise<JournalEntry> {
@@ -344,7 +346,7 @@ export class SupabaseRepository implements LedgerRepository {
       transferGroupId: '',
     };
 
-    const { error } = await this.client.from('tb_journal').insert([toJournalRow(entry, email)]);
+    const { error } = await this.client.from('tb_jrnl_info').insert([toJrnlRow(entry, email)]);
     if (error) throw translateSupabaseError(error);
     return entry;
   }
@@ -353,19 +355,18 @@ export class SupabaseRepository implements LedgerRepository {
     const email = (await this.getSessionUserEmail()) ?? '';
     const pair = createTransferPair(draft, makeUniqueId('tr'), makeUniqueId('grp'));
     const { error } = await this.client
-      .from('tb_journal')
-      .insert(pair.map((p) => toJournalRow(p, email)));
+      .from('tb_jrnl_info')
+      .insert(pair.map((p) => toJrnlRow(p, email)));
     if (error) throw translateSupabaseError(error);
     return pair;
   }
 
   async updateEntry(entryId: string, draft: EntryDraft): Promise<JournalEntry[]> {
     if (draft.mode === 'transfer') {
-      // 단일 거래를 이체(2줄)로 바꿀 때: 기존 줄 소프트 삭제 후 새 2줄 추가
       const { error: delErr } = await this.client
-        .from('tb_journal')
-        .update({ deleted_yn: 'Y' })
-        .eq('id', entryId);
+        .from('tb_jrnl_info')
+        .update({ del_yn: 'Y' })
+        .eq('jrnl_id', entryId);
       if (delErr) throw translateSupabaseError(delErr);
       await this.addTransferPair(draft);
       return this.getEntries();
@@ -373,30 +374,30 @@ export class SupabaseRepository implements LedgerRepository {
 
     const email = (await this.getSessionUserEmail()) ?? '';
     const { error } = await this.client
-      .from('tb_journal')
+      .from('tb_jrnl_info')
       .update({
-        year: draft.year,
-        month: draft.month,
-        day: draft.day,
-        account_code: draft.code,
-        deposit: draft.mode === 'deposit' ? draft.amount : 0,
-        withdraw: draft.mode === 'withdraw' ? draft.amount : 0,
-        desc_text: draft.desc.trim(),
-        memo: draft.memo.trim(),
+        jrnl_yr: draft.year,
+        jrnl_mm: draft.month,
+        jrnl_dd: draft.day,
+        acct_cd: draft.code,
+        dep_amt: draft.mode === 'deposit' ? draft.amount : 0,
+        wdr_amt: draft.mode === 'withdraw' ? draft.amount : 0,
+        desc_txt: draft.desc.trim(),
+        memo_txt: draft.memo.trim(),
         sort_key: generateSortKey(draft.month, draft.day, draft.code),
-        transfer_group_id: '',
-        created_by: email,
+        tr_grp_id: '',
+        reg_user: email,
       })
-      .eq('id', entryId);
+      .eq('jrnl_id', entryId);
     if (error) throw translateSupabaseError(error);
     return this.getEntries();
   }
 
   async updateTransferPair(transferGroupId: string, draft: EntryDraft): Promise<JournalEntry[]> {
     const { error: delErr } = await this.client
-      .from('tb_journal')
-      .update({ deleted_yn: 'Y' })
-      .eq('transfer_group_id', transferGroupId);
+      .from('tb_jrnl_info')
+      .update({ del_yn: 'Y' })
+      .eq('tr_grp_id', transferGroupId);
     if (delErr) throw translateSupabaseError(delErr);
 
     if (draft.mode !== 'transfer') {
@@ -407,32 +408,32 @@ export class SupabaseRepository implements LedgerRepository {
     const email = (await this.getSessionUserEmail()) ?? '';
     const pair = createTransferPair(draft, makeUniqueId('tr'), transferGroupId);
     const { error: insErr } = await this.client
-      .from('tb_journal')
-      .insert(pair.map((p) => toJournalRow(p, email)));
+      .from('tb_jrnl_info')
+      .insert(pair.map((p) => toJrnlRow(p, email)));
     if (insErr) throw translateSupabaseError(insErr);
     return this.getEntries();
   }
 
   async deleteEntry(entryId: string): Promise<JournalEntry[]> {
     const { data, error: fetchErr } = await this.client
-      .from('tb_journal')
-      .select('id, transfer_group_id')
-      .eq('id', entryId)
+      .from('tb_jrnl_info')
+      .select('jrnl_id, tr_grp_id')
+      .eq('jrnl_id', entryId)
       .maybeSingle();
     if (fetchErr) throw translateSupabaseError(fetchErr);
 
-    const groupId = (data as { transfer_group_id?: string } | null)?.transfer_group_id ?? '';
+    const groupId = (data as { tr_grp_id?: string } | null)?.tr_grp_id ?? '';
     if (groupId) {
       const { error } = await this.client
-        .from('tb_journal')
-        .update({ deleted_yn: 'Y' })
-        .eq('transfer_group_id', groupId);
+        .from('tb_jrnl_info')
+        .update({ del_yn: 'Y' })
+        .eq('tr_grp_id', groupId);
       if (error) throw translateSupabaseError(error);
     } else {
       const { error } = await this.client
-        .from('tb_journal')
-        .update({ deleted_yn: 'Y' })
-        .eq('id', entryId);
+        .from('tb_jrnl_info')
+        .update({ del_yn: 'Y' })
+        .eq('jrnl_id', entryId);
       if (error) throw translateSupabaseError(error);
     }
     return this.getEntries();
@@ -457,46 +458,41 @@ export class SupabaseRepository implements LedgerRepository {
   }): Promise<{ entriesCount: number; openingCount: number; planCount: number; skippedCount: number }> {
     const email = (await this.getSessionUserEmail()) ?? '';
 
-    // 1) 혹시 시트에 추가된 신규 통장 코드가 있으면 먼저 등록 (FK 에러 방지)
     if (snapshot.codeMaster && snapshot.codeMaster.length > 0) {
       const accountRows = snapshot.codeMaster.map((c) => ({
-        code: c.code,
-        name: c.name,
-        group_name: c.group,
-        memo: c.memo ?? '',
-        active_yn: c.active ? 'Y' : 'N',
-        sort_order: c.sortOrder || 1,
+        acct_cd: c.code,
+        acct_nm: c.name,
+        acct_grp_cd: c.group === '저축 · 투자' ? 'SAVING' : 'SHARED',
+        acct_grp_nm: c.group,
+        memo_txt: c.memo ?? '',
+        use_yn: c.active ? 'Y' : 'N',
+        sort_no: c.sortOrder || 1,
       }));
       const { error } = await this.client
-        .from('tb_account')
-        .upsert(accountRows, { onConflict: 'code', ignoreDuplicates: true });
+        .from('tb_acct_mst')
+        .upsert(accountRows, { onConflict: 'acct_cd', ignoreDuplicates: true });
       if (error) throw translateSupabaseError(error);
     }
 
-    // 2) 기초잔액 중복 키 제거 후 반영
-    const openingMap = new Map<
-      string,
-      { account_code: string; base_year: number; base_month: number; opening_amount: number; note: string }
-    >();
+    const openingMap = new Map<string, TbAcctOpenInfoRow>();
     for (const o of snapshot.openingBalances ?? []) {
       const key = `${o.code}-${o.year}-${o.month}`;
       openingMap.set(key, {
-        account_code: o.code,
-        base_year: o.year,
-        base_month: o.month,
-        opening_amount: Math.round(o.amount),
-        note: 'Google 시트 이관/복원',
+        acct_cd: o.code,
+        base_yr: o.year,
+        base_mm: o.month,
+        open_amt: Math.round(o.amount),
+        note_txt: 'Google 시트 이관/복원',
       });
     }
     const openingRows = Array.from(openingMap.values());
     if (openingRows.length > 0) {
       const { error } = await this.client
-        .from('tb_opening')
-        .upsert(openingRows, { onConflict: 'account_code,base_year,base_month' });
+        .from('tb_acct_open_info')
+        .upsert(openingRows, { onConflict: 'acct_cd,base_yr,base_mm' });
       if (error) throw translateSupabaseError(error);
     }
 
-    // 3) 원장: 입/출금 한쪽이 양수인 유효한 행만 선별(미완성 테스트 행 자동 제외)
     let skippedCount = 0;
     const validEntries: JournalEntry[] = [];
     for (const e of snapshot.entries) {
@@ -512,48 +508,47 @@ export class SupabaseRepository implements LedgerRepository {
 
     const chunkSize = 200;
     for (let i = 0; i < validEntries.length; i += chunkSize) {
-      const chunk = validEntries.slice(i, i + chunkSize).map((e) => toJournalRow(e, email));
+      const chunk = validEntries.slice(i, i + chunkSize).map((e) => toJrnlRow(e, email));
       const { error } = await this.client
-        .from('tb_journal')
-        .upsert(chunk, { onConflict: 'id' });
+        .from('tb_jrnl_info')
+        .upsert(chunk, { onConflict: 'jrnl_id' });
       if (error) throw translateSupabaseError(error);
     }
 
-    // 4) 월 정산 계획 중복 키 제거 후 반영
-    const planMap = new Map<string, SupabaseMonthlyPlanRow>();
+    const planMap = new Map<string, TbPlanMonInfoRow>();
     for (const plan of snapshot.pcMonthlyPlans) {
       plan.sangmin.forEach((item, idx) => {
         if (!item.label.trim()) return;
-        const row: SupabaseMonthlyPlanRow = {
-          year: plan.year,
-          month: plan.month,
-          owner: '상민',
-          item_name: item.label.trim(),
-          sign: item.amount >= 0 ? 'IN' : 'OUT',
-          amount: Math.abs(Math.round(item.amount)),
-          sort_order: idx + 1,
+        const row: TbPlanMonInfoRow = {
+          plan_yr: plan.year,
+          plan_mm: plan.month,
+          owner_nm: '상민',
+          item_nm: item.label.trim(),
+          sign_cd: item.amount >= 0 ? 'IN' : 'OUT',
+          plan_amt: Math.abs(Math.round(item.amount)),
+          sort_no: idx + 1,
         };
-        planMap.set(`${row.year}-${row.month}-${row.owner}-${row.item_name}`, row);
+        planMap.set(`${row.plan_yr}-${row.plan_mm}-${row.owner_nm}-${row.item_nm}`, row);
       });
       plan.eunji.forEach((item, idx) => {
         if (!item.label.trim()) return;
-        const row: SupabaseMonthlyPlanRow = {
-          year: plan.year,
-          month: plan.month,
-          owner: '은지',
-          item_name: item.label.trim(),
-          sign: item.amount >= 0 ? 'IN' : 'OUT',
-          amount: Math.abs(Math.round(item.amount)),
-          sort_order: idx + 1,
+        const row: TbPlanMonInfoRow = {
+          plan_yr: plan.year,
+          plan_mm: plan.month,
+          owner_nm: '은지',
+          item_nm: item.label.trim(),
+          sign_cd: item.amount >= 0 ? 'IN' : 'OUT',
+          plan_amt: Math.abs(Math.round(item.amount)),
+          sort_no: idx + 1,
         };
-        planMap.set(`${row.year}-${row.month}-${row.owner}-${row.item_name}`, row);
+        planMap.set(`${row.plan_yr}-${row.plan_mm}-${row.owner_nm}-${row.item_nm}`, row);
       });
     }
     const planRows = Array.from(planMap.values());
     if (planRows.length > 0) {
       const { error } = await this.client
-        .from('tb_monthly_plan')
-        .upsert(planRows, { onConflict: 'year,month,owner,item_name' });
+        .from('tb_plan_mon_info')
+        .upsert(planRows, { onConflict: 'plan_yr,plan_mm,owner_nm,item_nm' });
       if (error) throw translateSupabaseError(error);
     }
 
@@ -576,11 +571,11 @@ export class SupabaseRepository implements LedgerRepository {
     const chunkSize = 200;
     for (let i = 0; i < entries.length; i += chunkSize) {
       const chunk = entries.slice(i, i + chunkSize).map((e) => ({
-        ...toJournalRow({ ...e, id: e.id || makeUniqueId('csv') }, email),
+        ...toJrnlRow({ ...e, id: e.id || makeUniqueId('csv') }, email),
       }));
       const { error } = await this.client
-        .from('tb_journal')
-        .upsert(chunk, { onConflict: 'id' });
+        .from('tb_jrnl_info')
+        .upsert(chunk, { onConflict: 'jrnl_id' });
       if (error) throw translateSupabaseError(error);
     }
     return this.getEntries();
@@ -591,29 +586,29 @@ export class SupabaseRepository implements LedgerRepository {
   }
 
   // --------------------------------------------------------------------------
-  // 공통코드 관리 (tb_code_group / tb_code_detail) — PC 전용
+  // 공통코드 관리 (TB_COMM_CODE_MST / TB_COMM_CODE_DTL)
   // --------------------------------------------------------------------------
   async getCodeGroups(): Promise<CodeGroupItem[]> {
     const { data, error } = await this.client
-      .from('tb_code_group')
+      .from('tb_comm_code_mst')
       .select(
-        'group_code, group_name, description, attr1_label, attr2_label, attr3_label, attr4_label, ref_group_code, system_yn, active_yn, sort_order',
+        'grp_cd, grp_nm, desc_txt, attr1_lbl, attr2_lbl, attr3_lbl, attr4_lbl, ref_grp_cd, sys_yn, use_yn, sort_no',
       )
-      .order('sort_order', { ascending: true })
-      .order('group_code', { ascending: true });
+      .order('sort_no', { ascending: true })
+      .order('grp_cd', { ascending: true });
     if (error) throw translateSupabaseError(error);
     return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      groupCode: String(r.group_code ?? ''),
-      groupName: String(r.group_name ?? ''),
-      description: String(r.description ?? ''),
-      attr1Label: String(r.attr1_label ?? ''),
-      attr2Label: String(r.attr2_label ?? ''),
-      attr3Label: String(r.attr3_label ?? ''),
-      attr4Label: String(r.attr4_label ?? ''),
-      refGroupCode: String(r.ref_group_code ?? ''),
-      systemYn: String(r.system_yn ?? 'N').toUpperCase() === 'Y',
-      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
-      sortOrder: Number(r.sort_order) || 1,
+      groupCode: String(r.grp_cd ?? ''),
+      groupName: String(r.grp_nm ?? ''),
+      description: String(r.desc_txt ?? ''),
+      attr1Label: String(r.attr1_lbl ?? ''),
+      attr2Label: String(r.attr2_lbl ?? ''),
+      attr3Label: String(r.attr3_lbl ?? ''),
+      attr4Label: String(r.attr4_lbl ?? ''),
+      refGroupCode: String(r.ref_grp_cd ?? ''),
+      systemYn: String(r.sys_yn ?? 'N').toUpperCase() === 'Y',
+      active: String(r.use_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_no) || 1,
     }));
   }
 
@@ -622,62 +617,62 @@ export class SupabaseRepository implements LedgerRepository {
     if (!code || !item.groupName.trim()) {
       throw new Error('그룹 코드와 그룹명을 모두 입력해 주세요.');
     }
-    const { error } = await this.client.from('tb_code_group').upsert(
+    const { error } = await this.client.from('tb_comm_code_mst').upsert(
       [
         {
-          group_code: code,
-          group_name: item.groupName.trim(),
-          description: item.description.trim(),
-          attr1_label: item.attr1Label.trim(),
-          attr2_label: item.attr2Label.trim(),
-          attr3_label: item.attr3Label.trim(),
-          attr4_label: item.attr4Label.trim(),
-          ref_group_code: item.refGroupCode.trim() || null,
-          system_yn: item.systemYn ? 'Y' : 'N',
-          active_yn: item.active ? 'Y' : 'N',
-          sort_order: Number(item.sortOrder) || 1,
+          grp_cd: code,
+          grp_nm: item.groupName.trim(),
+          desc_txt: item.description.trim(),
+          attr1_lbl: item.attr1Label.trim(),
+          attr2_lbl: item.attr2Label.trim(),
+          attr3_lbl: item.attr3Label.trim(),
+          attr4_lbl: item.attr4Label.trim(),
+          ref_grp_cd: item.refGroupCode.trim() || null,
+          sys_yn: item.systemYn ? 'Y' : 'N',
+          use_yn: item.active ? 'Y' : 'N',
+          sort_no: Number(item.sortOrder) || 1,
         },
       ],
-      { onConflict: 'group_code' },
+      { onConflict: 'grp_cd' },
     );
     if (error) throw translateSupabaseError(error);
   }
 
   async deleteCodeGroup(groupCode: string): Promise<void> {
     const { error } = await this.client
-      .from('tb_code_group')
+      .from('tb_comm_code_mst')
       .delete()
-      .eq('group_code', groupCode);
+      .eq('grp_cd', groupCode);
     if (error) throw translateSupabaseError(error);
   }
 
   async getCodeDetails(groupCode?: string): Promise<CodeDetailItem[]> {
     let query = this.client
-      .from('tb_code_detail')
+      .from('tb_comm_code_dtl')
       .select(
-        'group_code, code, code_name, attr1, attr2, attr3, attr4, ref_group_code, ref_code, memo, active_yn, sort_order',
+        'grp_cd, cd, cd_nm, attr1, attr2, attr3, attr4, ref_grp_cd, ref_cd, memo_txt, use_yn, sort_no',
       );
     if (groupCode) {
-      query = query.eq('group_code', groupCode);
+      query = query.eq('grp_cd', groupCode);
     }
     const { data, error } = await query
-      .order('group_code', { ascending: true })
-      .order('sort_order', { ascending: true })
-      .order('code', { ascending: true });
+      .order('grp_cd', { ascending: true })
+      .order('sort_no', { ascending: true })
+      .order('cd', { ascending: true });
     if (error) throw translateSupabaseError(error);
     return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      groupCode: String(r.group_code ?? ''),
-      code: String(r.code ?? ''),
-      codeName: String(r.code_name ?? ''),
+      groupCode: String(r.grp_cd ?? ''),
+      code: String(r.cd ?? ''),
+      codeName: String(r.cd_nm ?? ''),
       attr1: String(r.attr1 ?? ''),
       attr2: String(r.attr2 ?? ''),
       attr3: String(r.attr3 ?? ''),
       attr4: String(r.attr4 ?? ''),
-      refGroupCode: String(r.ref_group_code ?? ''),
-      refCode: String(r.ref_code ?? ''),
-      memo: String(r.memo ?? ''),
-      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
-      sortOrder: Number(r.sort_order) || 1,
+      refGroupCode: String(r.ref_grp_cd ?? ''),
+      refCode: String(r.ref_cd ?? ''),
+      memo: String(r.memo_txt ?? ''),
+      active: String(r.use_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_no) || 1,
     }));
   }
 
@@ -685,57 +680,58 @@ export class SupabaseRepository implements LedgerRepository {
     if (!item.groupCode.trim() || !item.code.trim() || !item.codeName.trim()) {
       throw new Error('그룹 코드, 상세 코드, 코드명을 모두 입력해 주세요.');
     }
-    const { error } = await this.client.from('tb_code_detail').upsert(
+    const { error } = await this.client.from('tb_comm_code_dtl').upsert(
       [
         {
-          group_code: item.groupCode.trim(),
-          code: item.code.trim().toUpperCase(),
-          code_name: item.codeName.trim(),
+          grp_cd: item.groupCode.trim(),
+          cd: item.code.trim().toUpperCase(),
+          cd_nm: item.codeName.trim(),
           attr1: item.attr1.trim(),
           attr2: item.attr2.trim(),
           attr3: item.attr3.trim(),
           attr4: item.attr4.trim(),
-          ref_group_code: item.refGroupCode.trim(),
-          ref_code: item.refCode.trim(),
-          memo: item.memo.trim(),
-          active_yn: item.active ? 'Y' : 'N',
-          sort_order: Number(item.sortOrder) || 1,
+          ref_grp_cd: item.refGroupCode.trim(),
+          ref_cd: item.refCode.trim(),
+          memo_txt: item.memo.trim(),
+          use_yn: item.active ? 'Y' : 'N',
+          sort_no: Number(item.sortOrder) || 1,
         },
       ],
-      { onConflict: 'group_code,code' },
+      { onConflict: 'grp_cd,cd' },
     );
     if (error) throw translateSupabaseError(error);
   }
 
   async deleteCodeDetail(groupCode: string, code: string): Promise<void> {
     const { error } = await this.client
-      .from('tb_code_detail')
+      .from('tb_comm_code_dtl')
       .delete()
-      .eq('group_code', groupCode)
-      .eq('code', code);
+      .eq('grp_cd', groupCode)
+      .eq('cd', code);
     if (error) throw translateSupabaseError(error);
   }
 
   // --------------------------------------------------------------------------
-  // 기준정보 관리 (tb_account / tb_opening / tb_plan_item_master / tb_fixed_expense_item)
+  // 기준정보 관리 (TB_ACCT_MST / TB_ACCT_OPEN_INFO / TB_PLAN_ITEM_MST / TB_FIXED_EXP_MST)
   // --------------------------------------------------------------------------
   async saveAccountMaster(item: CodeMasterItem): Promise<void> {
     const code = item.code.trim().toUpperCase();
     if (!code || !item.name.trim()) {
       throw new Error('통장 코드와 통장명을 모두 입력해 주세요.');
     }
-    const { error } = await this.client.from('tb_account').upsert(
+    const { error } = await this.client.from('tb_acct_mst').upsert(
       [
         {
-          code,
-          name: item.name.trim(),
-          group_name: item.group,
-          memo: item.memo.trim(),
-          active_yn: item.active ? 'Y' : 'N',
-          sort_order: Number(item.sortOrder) || 1,
+          acct_cd: code,
+          acct_nm: item.name.trim(),
+          acct_grp_cd: item.group === '저축 · 투자' ? 'SAVING' : 'SHARED',
+          acct_grp_nm: item.group,
+          memo_txt: item.memo.trim(),
+          use_yn: item.active ? 'Y' : 'N',
+          sort_no: Number(item.sortOrder) || 1,
         },
       ],
-      { onConflict: 'code' },
+      { onConflict: 'acct_cd' },
     );
     if (error) throw translateSupabaseError(error);
   }
@@ -744,55 +740,55 @@ export class SupabaseRepository implements LedgerRepository {
     if (!item.code.trim()) {
       throw new Error('통장 코드를 선택해 주세요.');
     }
-    const { error } = await this.client.from('tb_opening').upsert(
+    const { error } = await this.client.from('tb_acct_open_info').upsert(
       [
         {
-          account_code: item.code.trim(),
-          base_year: Number(item.year),
-          base_month: Number(item.month),
-          opening_amount: Math.round(Number(item.amount) || 0),
-          note: (item.note ?? '').trim(),
+          acct_cd: item.code.trim(),
+          base_yr: Number(item.year),
+          base_mm: Number(item.month),
+          open_amt: Math.round(Number(item.amount) || 0),
+          note_txt: (item.note ?? '').trim(),
         },
       ],
-      { onConflict: 'account_code,base_year,base_month' },
+      { onConflict: 'acct_cd,base_yr,base_mm' },
     );
     if (error) throw translateSupabaseError(error);
   }
 
   async deleteOpeningBalance(code: string, year: number, month: number): Promise<void> {
     const { error } = await this.client
-      .from('tb_opening')
+      .from('tb_acct_open_info')
       .delete()
-      .eq('account_code', code)
-      .eq('base_year', year)
-      .eq('base_month', month);
+      .eq('acct_cd', code)
+      .eq('base_yr', year)
+      .eq('base_mm', month);
     if (error) throw translateSupabaseError(error);
   }
 
   async getPlanItemMasters(): Promise<PlanItemMaster[]> {
     const { data, error } = await this.client
-      .from('tb_plan_item_master')
+      .from('tb_plan_item_mst')
       .select(
-        'item_code, owner_code, owner_name, item_name, sign_code, mobile_group_code, mobile_visible_yn, calc_type_code, start_ym, end_ym, memo, active_yn, sort_order',
+        'item_cd, owner_cd, owner_nm, item_nm, sign_cd, mob_grp_cd, mob_disp_yn, calc_type_cd, start_ym, end_ym, memo_txt, use_yn, sort_no',
       )
-      .order('owner_name', { ascending: true })
-      .order('sort_order', { ascending: true })
-      .order('item_code', { ascending: true });
+      .order('owner_nm', { ascending: true })
+      .order('sort_no', { ascending: true })
+      .order('item_cd', { ascending: true });
     if (error) throw translateSupabaseError(error);
     return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      itemCode: String(r.item_code ?? ''),
-      ownerCode: String(r.owner_code ?? 'SANGMIN'),
-      ownerName: r.owner_name === '은지' ? '은지' : '상민',
-      itemName: String(r.item_name ?? ''),
-      signCode: r.sign_code === 'IN' ? 'IN' : 'OUT',
-      mobileGroupCode: String(r.mobile_group_code ?? 'CARD'),
-      mobileVisible: String(r.mobile_visible_yn ?? 'Y').toUpperCase() !== 'N',
-      calcTypeCode: String(r.calc_type_code ?? 'NONE'),
+      itemCode: String(r.item_cd ?? ''),
+      ownerCode: String(r.owner_cd ?? 'SANGMIN'),
+      ownerName: r.owner_nm === '은지' ? '은지' : '상민',
+      itemName: String(r.item_nm ?? ''),
+      signCode: r.sign_cd === 'IN' ? 'IN' : 'OUT',
+      mobileGroupCode: String(r.mob_grp_cd ?? 'CARD'),
+      mobileVisible: String(r.mob_disp_yn ?? 'Y').toUpperCase() !== 'N',
+      calcTypeCode: String(r.calc_type_cd ?? 'NONE'),
       startYm: String(r.start_ym ?? '2025-01'),
       endYm: String(r.end_ym ?? ''),
-      memo: String(r.memo ?? ''),
-      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
-      sortOrder: Number(r.sort_order) || 1,
+      memo: String(r.memo_txt ?? ''),
+      active: String(r.use_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_no) || 1,
     }));
   }
 
@@ -801,56 +797,56 @@ export class SupabaseRepository implements LedgerRepository {
     if (!itemCode || !item.itemName.trim()) {
       throw new Error('항목 코드와 항목명을 모두 입력해 주세요.');
     }
-    const { error } = await this.client.from('tb_plan_item_master').upsert(
+    const { error } = await this.client.from('tb_plan_item_mst').upsert(
       [
         {
-          item_code: itemCode,
-          owner_code: item.ownerCode || (item.ownerName === '은지' ? 'EUNJI' : 'SANGMIN'),
-          owner_name: item.ownerName,
-          item_name: item.itemName.trim(),
-          sign_code: item.signCode,
-          mobile_group_code: item.mobileGroupCode || 'CARD',
-          mobile_visible_yn: item.mobileVisible ? 'Y' : 'N',
-          calc_type_code: item.calcTypeCode || 'NONE',
+          item_cd: itemCode,
+          owner_cd: item.ownerCode || (item.ownerName === '은지' ? 'EUNJI' : 'SANGMIN'),
+          owner_nm: item.ownerName,
+          item_nm: item.itemName.trim(),
+          sign_cd: item.signCode,
+          mob_grp_cd: item.mobileGroupCode || 'CARD',
+          mob_disp_yn: item.mobileVisible ? 'Y' : 'N',
+          calc_type_cd: item.calcTypeCode || 'NONE',
           start_ym: item.startYm.trim() || '2025-01',
           end_ym: item.endYm.trim(),
-          memo: item.memo.trim(),
-          active_yn: item.active ? 'Y' : 'N',
-          sort_order: Number(item.sortOrder) || 1,
+          memo_txt: item.memo.trim(),
+          use_yn: item.active ? 'Y' : 'N',
+          sort_no: Number(item.sortOrder) || 1,
         },
       ],
-      { onConflict: 'item_code' },
+      { onConflict: 'item_cd' },
     );
     if (error) throw translateSupabaseError(error);
   }
 
   async deletePlanItemMaster(itemCode: string): Promise<void> {
     const { error } = await this.client
-      .from('tb_plan_item_master')
+      .from('tb_plan_item_mst')
       .delete()
-      .eq('item_code', itemCode);
+      .eq('item_cd', itemCode);
     if (error) throw translateSupabaseError(error);
   }
 
   async getFixedExpenseItems(): Promise<FixedExpenseItem[]> {
     const { data, error } = await this.client
-      .from('tb_fixed_expense_item')
+      .from('tb_fixed_exp_mst')
       .select(
-        'id, plan_item_code, sub_item_name, category_code, default_amount, memo, active_yn, sort_order',
+        'fixed_id, item_cd, sub_item_nm, cat_cd, def_amt, memo_txt, use_yn, sort_no',
       )
-      .order('plan_item_code', { ascending: true })
-      .order('sort_order', { ascending: true })
-      .order('id', { ascending: true });
+      .order('item_cd', { ascending: true })
+      .order('sort_no', { ascending: true })
+      .order('fixed_id', { ascending: true });
     if (error) throw translateSupabaseError(error);
     return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
-      id: Number(r.id),
-      planItemCode: String(r.plan_item_code ?? ''),
-      subItemName: String(r.sub_item_name ?? ''),
-      categoryCode: String(r.category_code ?? 'ETC'),
-      defaultAmount: Number(r.default_amount) || 0,
-      memo: String(r.memo ?? ''),
-      active: String(r.active_yn ?? 'Y').toUpperCase() !== 'N',
-      sortOrder: Number(r.sort_order) || 1,
+      id: Number(r.fixed_id),
+      planItemCode: String(r.item_cd ?? ''),
+      subItemName: String(r.sub_item_nm ?? ''),
+      categoryCode: String(r.cat_cd ?? 'ETC'),
+      defaultAmount: Number(r.def_amt) || 0,
+      memo: String(r.memo_txt ?? ''),
+      active: String(r.use_yn ?? 'Y').toUpperCase() !== 'N',
+      sortOrder: Number(r.sort_no) || 1,
     }));
   }
 
@@ -859,28 +855,28 @@ export class SupabaseRepository implements LedgerRepository {
       throw new Error('연결 월정산 항목과 세부 항목명을 모두 입력해 주세요.');
     }
     const row = {
-      plan_item_code: item.planItemCode.trim(),
-      sub_item_name: item.subItemName.trim(),
-      category_code: item.categoryCode || 'ETC',
-      default_amount: Math.max(0, Math.round(Number(item.defaultAmount) || 0)),
-      memo: item.memo.trim(),
-      active_yn: item.active ? 'Y' : 'N',
-      sort_order: Number(item.sortOrder) || 1,
+      item_cd: item.planItemCode.trim(),
+      sub_item_nm: item.subItemName.trim(),
+      cat_cd: item.categoryCode || 'ETC',
+      def_amt: Math.max(0, Math.round(Number(item.defaultAmount) || 0)),
+      memo_txt: item.memo.trim(),
+      use_yn: item.active ? 'Y' : 'N',
+      sort_no: Number(item.sortOrder) || 1,
     };
     if (item.id) {
       const { error } = await this.client
-        .from('tb_fixed_expense_item')
+        .from('tb_fixed_exp_mst')
         .update(row)
-        .eq('id', item.id);
+        .eq('fixed_id', item.id);
       if (error) throw translateSupabaseError(error);
     } else {
-      const { error } = await this.client.from('tb_fixed_expense_item').insert([row]);
+      const { error } = await this.client.from('tb_fixed_exp_mst').insert([row]);
       if (error) throw translateSupabaseError(error);
     }
   }
 
   async deleteFixedExpenseItem(id: number): Promise<void> {
-    const { error } = await this.client.from('tb_fixed_expense_item').delete().eq('id', id);
+    const { error } = await this.client.from('tb_fixed_exp_mst').delete().eq('fixed_id', id);
     if (error) throw translateSupabaseError(error);
   }
 }

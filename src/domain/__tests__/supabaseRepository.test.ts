@@ -4,47 +4,47 @@ import { SupabaseRepository } from '../../repositories/SupabaseRepository';
 
 function createMockClient() {
   const tables: Record<string, Array<Record<string, unknown>>> = {
-    tb_account: [
-      { code: 'A', name: '저금통장', group_name: '공동 통장', memo: '토스', active_yn: 'Y', sort_order: 1 },
-      { code: 'B', name: '여행통장', group_name: '공동 통장', memo: '토스', active_yn: 'Y', sort_order: 2 },
+    tb_acct_mst: [
+      { acct_cd: 'A', acct_nm: '저금통장', acct_grp_cd: 'SHARED', acct_grp_nm: '공동 통장', memo_txt: '토스', use_yn: 'Y', sort_no: 1 },
+      { acct_cd: 'B', acct_nm: '여행통장', acct_grp_cd: 'SHARED', acct_grp_nm: '공동 통장', memo_txt: '토스', use_yn: 'Y', sort_no: 2 },
     ],
-    tb_opening: [
-      { account_code: 'A', base_year: 2025, base_month: 10, opening_amount: 100000 },
+    tb_acct_open_info: [
+      { acct_cd: 'A', base_yr: 2025, base_mm: 10, open_amt: 100000 },
     ],
-    tb_journal: [
+    tb_jrnl_info: [
       {
-        id: 'sb-1',
-        year: 2027,
-        month: 1,
-        day: 5,
-        account_code: 'A',
-        deposit: 500000,
-        withdraw: 0,
-        desc_text: '월급 샘플',
-        memo: '',
-        transfer_group_id: '',
+        jrnl_id: 'sb-1',
+        jrnl_yr: 2027,
+        jrnl_mm: 1,
+        jrnl_dd: 5,
+        acct_cd: 'A',
+        dep_amt: 500000,
+        wdr_amt: 0,
+        desc_txt: '월급 샘플',
+        memo_txt: '',
+        tr_grp_id: '',
         sort_key: '0105A',
-        deleted_yn: 'N',
+        del_yn: 'N',
       },
       {
-        id: 'sb-del',
-        year: 2027,
-        month: 1,
-        day: 6,
-        account_code: 'A',
-        deposit: 0,
-        withdraw: 10000,
-        desc_text: '삭제된 행',
-        memo: '',
-        transfer_group_id: '',
+        jrnl_id: 'sb-del',
+        jrnl_yr: 2027,
+        jrnl_mm: 1,
+        jrnl_dd: 6,
+        acct_cd: 'A',
+        dep_amt: 0,
+        wdr_amt: 10000,
+        desc_txt: '삭제된 행',
+        memo_txt: '',
+        tr_grp_id: '',
         sort_key: '0106A',
-        deleted_yn: 'Y',
+        del_yn: 'Y',
       },
     ],
-    tb_monthly_plan: [
-      { year: 2027, month: 1, owner: '상민', item_name: '월급', sign: 'IN', amount: 3000000, sort_order: 1 },
-      { year: 2027, month: 1, owner: '상민', item_name: '대출', sign: 'OUT', amount: 500000, sort_order: 2 },
-      { year: 2027, month: 1, owner: '은지', item_name: '월급', sign: 'IN', amount: 2500000, sort_order: 1 },
+    tb_plan_mon_info: [
+      { plan_yr: 2027, plan_mm: 1, owner_nm: '상민', item_nm: '월급', sign_cd: 'IN', plan_amt: 3000000, sort_no: 1 },
+      { plan_yr: 2027, plan_mm: 1, owner_nm: '상민', item_nm: '대출', sign_cd: 'OUT', plan_amt: 500000, sort_no: 2 },
+      { plan_yr: 2027, plan_mm: 1, owner_nm: '은지', item_nm: '월급', sign_cd: 'IN', plan_amt: 2500000, sort_no: 1 },
     ],
   };
 
@@ -115,7 +115,7 @@ function createMockClient() {
   return { client, tables };
 }
 
-describe('SupabaseRepository 매핑 및 CRUD 검증', () => {
+describe('SupabaseRepository 표준 테이블(_MST/_DTL/_INFO) 매핑 및 CRUD 검증', () => {
   it('마스터·기초잔액·활성 원장·월정산을 정확히 매핑한다 (삭제된 행 제외)', async () => {
     const { client } = createMockClient();
     const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
@@ -136,7 +136,7 @@ describe('SupabaseRepository 매핑 및 CRUD 검증', () => {
     ]);
   });
 
-  it('이체 추가 및 삭제 시 deleted_yn=Y 소프트 삭제로 2줄 함께 처리한다', async () => {
+  it('이체 추가 및 삭제 시 del_yn=Y 소프트 삭제로 2줄 함께 처리한다', async () => {
     const { client, tables } = createMockClient();
     const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
 
@@ -157,8 +157,8 @@ describe('SupabaseRepository 매핑 및 CRUD 검증', () => {
 
     const afterDelete = await repo.deleteEntry(pair[0].id);
     expect(afterDelete).toHaveLength(1);
-    const softDeleted = tables.tb_journal.filter(
-      (r) => r.transfer_group_id === pair[0].transferGroupId && r.deleted_yn === 'Y',
+    const softDeleted = tables.tb_jrnl_info.filter(
+      (r) => r.tr_grp_id === pair[0].transferGroupId && r.del_yn === 'Y',
     );
     expect(softDeleted).toHaveLength(2);
   });
@@ -176,7 +176,7 @@ describe('SupabaseRepository 매핑 및 CRUD 검증', () => {
     const res = await repo.importFromSnapshot({
       openingBalances: [
         { year: 2025, month: 10, code: 'A', amount: 120000 },
-        { year: 2025, month: 10, code: 'A', amount: 150000 }, // 동일 키 중복 -> 마지막 값만 1건
+        { year: 2025, month: 10, code: 'A', amount: 150000 },
       ],
       entries: [
         {
@@ -222,7 +222,7 @@ describe('SupabaseRepository 매핑 및 CRUD 검증', () => {
       planCount: 2,
       skippedCount: 1,
     });
-    expect(tables.tb_journal.some((r) => r.id === 'imp-zero')).toBe(false);
-    expect(tables.tb_journal.some((r) => r.id === 'imp-1')).toBe(true);
+    expect(tables.tb_jrnl_info.some((r) => r.jrnl_id === 'imp-zero')).toBe(false);
+    expect(tables.tb_jrnl_info.some((r) => r.jrnl_id === 'imp-1')).toBe(true);
   });
 });

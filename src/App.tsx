@@ -935,32 +935,49 @@ export default function App() {
               : '설정';
 
   return (
-    <div className="min-h-[100dvh] pt-[var(--ios-top-edge,0px)] md:pt-0 md:h-[100dvh] md:overflow-hidden bg-[#f2f2f7] dark:bg-black text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
+    <div className="min-h-[100dvh] pt-[var(--ios-top-edge,0px)] md:pt-0 md:h-[100dvh] md:overflow-hidden bg-[#f2f2f7] dark:bg-black md:bg-white md:dark:bg-[#191919] text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
       {/* iOS 홈화면 PWA 상단 블러 방지용 불투명 고정 바 */}
       <div className="ios-edge-bar bg-white dark:bg-[#1c1c1e]" aria-hidden="true" />
 
-      {/* 데스크톱 좌측 사이드바 */}
-      <aside className="hidden md:flex md:h-full md:w-56 md:flex-col md:shrink-0 bg-white dark:bg-[#1c1c1e] border-r border-[#d1d1d6] dark:border-[#2c2c2e] p-4 justify-between">
-        <div className="space-y-6">
-          <div className="px-2">
-            <div className="text-lg font-bold tracking-tight">부부가계부</div>
+      {/* 데스크톱 좌측 사이드바 (심플 노션 스타일 · 설정 하단 고정) */}
+      <aside className="hidden md:flex md:h-full md:w-56 md:flex-col md:shrink-0 bg-[#f7f7f5] dark:bg-[#202020] border-r border-[#e8e8e5] dark:border-[#2f2f2f] p-3 justify-between text-[#37352f] dark:text-[#e6e6e4]">
+        <div className="space-y-4">
+          <div className="px-2 py-1">
+            <div className="text-[15px] font-semibold tracking-tight">부부가계부</div>
             <div
-              className={`text-xs mt-0.5 font-medium ${
+              className={`text-[11px] mt-0.5 flex items-center gap-1.5 ${
                 isRemoteConnected
-                  ? 'text-[#248a3d] dark:text-[#30d158]'
-                  : 'text-[#8e8e93] dark:text-[#98989d]'
+                  ? 'text-[#2b6f47] dark:text-[#57c283]'
+                  : 'text-[#787774] dark:text-[#9b9a97]'
               }`}
             >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isRemoteConnected ? 'bg-[#34a853]' : 'bg-[#b4b4b0]'
+                }`}
+              />
               {isSupabaseConnected
-                ? 'Supabase DB 연결됨'
+                ? 'Supabase DB'
                 : isSheetsConnected
-                  ? 'Google 시트 연결됨'
-                  : '더미 데이터 테스트 중'}
+                  ? 'Google 시트'
+                  : '더미 데이터'}
             </div>
           </div>
 
-          <nav className="space-y-1" aria-label="데스크톱 메뉴">
-            {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
+          <button
+            type="button"
+            onClick={handleOpenNewModal}
+            className="w-full py-2 px-2.5 rounded-md bg-white dark:bg-[#2b2b2b] border border-[#e3e3e0] dark:border-[#383838] text-[#37352f] dark:text-[#e6e6e4] font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#efefec] dark:hover:bg-[#333333] transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            새 거래 입력
+          </button>
+
+          <nav className="space-y-0.5" aria-label="데스크톱 메뉴">
+            <div className="px-2 pb-1 text-[11px] font-medium text-[#787774] dark:text-[#9b9a97]">
+              워크스페이스
+            </div>
+            {NAV_ITEMS.filter((item) => item.key !== 'settings').map(({ key, label, icon: Icon }) => {
               const active = activeTab === key;
               return (
                 <button
@@ -972,20 +989,20 @@ export default function App() {
                     if (key === 'assets') setSelectedAssetCode(null);
                     scrollToTop();
                   }}
-                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer transition ${
+                  className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
                     active
-                      ? 'bg-[#e5f1ff] dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff]'
-                      : 'text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]'
+                      ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
+                      : 'text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2a2a2a] font-medium'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-4 h-4 opacity-75" strokeWidth={1.75} />
                   <span>{label}</span>
                 </button>
               );
             })}
 
-            <div className="pt-3 pb-1 px-3 text-[11px] font-semibold text-[#8e8e93] dark:text-[#98989d]">
-              PC 관리
+            <div className="pt-4 pb-1 px-2 text-[11px] font-medium text-[#787774] dark:text-[#9b9a97]">
+              관리 (PC 전용)
             </div>
             {PC_ADMIN_ITEMS.map(({ key, label, icon: Icon }) => {
               const active = activeTab === key;
@@ -998,64 +1015,62 @@ export default function App() {
                     setDaySheetOpen(false);
                     scrollToTop();
                   }}
-                  className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-semibold cursor-pointer transition ${
+                  className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
                     active
-                      ? 'bg-[#e5f1ff] dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff]'
-                      : 'text-[#3a3a3c] dark:text-[#d1d1d6] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]'
+                      ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
+                      : 'text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2a2a2a] font-medium'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-4 h-4 opacity-75" strokeWidth={1.75} />
                   <span>{label}</span>
                 </button>
               );
             })}
           </nav>
-
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={handleOpenNewModal}
-              className="w-full py-3 rounded-2xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm cursor-pointer hover:opacity-95"
-            >
-              <Plus className="w-4 h-4" />
-              가계부 입력
-            </button>
-
-            {isSheetsConnected && pendingOps.length > 0 && (
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={() => void flushOutbox({ showSuccessToast: true })}
-                className="w-full py-2.5 rounded-2xl bg-[#ff9500] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <span>대기 {pendingOps.length}건 지금 전송</span>
-              </button>
-            )}
-
-            {isRemoteConnected && (
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={() =>
-                  void (isSupabaseConnected ? handleSyncSupabase() : handleSyncSheets())
-                }
-                className="w-full py-2.5 rounded-2xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#1c1c1e] dark:text-[#f2f2f7] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? '동기화 중...' : isSupabaseConnected ? 'DB 새로고침' : '시트 새로고침'}
-              </button>
-            )}
-          </div>
         </div>
 
-        <div className="px-2 text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
-          {isSupabaseConnected
-            ? 'Supabase PostgreSQL'
-            : isSheetsConnected
-              ? '사본 시트 연동 모드'
-              : '로컬 더미 모드'}
-          <br />
-          코드마스터 읽기 전용
+        <div className="space-y-1.5 pt-3 border-t border-[#e8e8e5] dark:border-[#2f2f2f]">
+          {isSheetsConnected && pendingOps.length > 0 && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => void flushOutbox({ showSuccessToast: true })}
+              className="w-full py-1.5 px-2.5 rounded-md bg-[#ff9500]/15 text-[#c93400] dark:text-[#ff9f0a] font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <span>대기 {pendingOps.length}건 전송</span>
+            </button>
+          )}
+
+          {isRemoteConnected && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() =>
+                void (isSupabaseConnected ? handleSyncSupabase() : handleSyncSheets())
+              }
+              className="w-full px-2.5 py-1.5 rounded-md text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2a2a2a] font-medium text-xs flex items-center gap-2.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? '동기화 중...' : '데이터 새로고침'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('settings');
+              setDaySheetOpen(false);
+              scrollToTop();
+            }}
+            className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
+              activeTab === 'settings'
+                ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
+                : 'text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2a2a2a] font-medium'
+            }`}
+          >
+            <Settings className="w-4 h-4 opacity-75" strokeWidth={1.75} />
+            <span>설정</span>
+          </button>
         </div>
       </aside>
 

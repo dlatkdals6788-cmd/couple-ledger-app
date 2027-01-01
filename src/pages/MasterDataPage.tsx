@@ -203,10 +203,10 @@ export function MasterDataPage({
   };
 
   const TABS: Array<{ key: MasterTab; label: string; table: string }> = [
-    { key: 'account', label: '통장 · 자산', table: 'tb_account' },
-    { key: 'opening', label: '기초잔액', table: 'tb_opening' },
-    { key: 'planItem', label: '월정산 항목', table: 'tb_plan_item_master' },
-    { key: 'fixedItem', label: '고정지출 항목', table: 'tb_fixed_expense_item' },
+    { key: 'account', label: '통장 · 자산', table: 'TB_ACCT_MST' },
+    { key: 'opening', label: '기초잔액', table: 'TB_ACCT_OPEN_INFO' },
+    { key: 'planItem', label: '월정산 항목', table: 'TB_PLAN_ITEM_MST' },
+    { key: 'fixedItem', label: '고정지출 항목', table: 'TB_FIXED_EXP_MST' },
   ];
 
   return (

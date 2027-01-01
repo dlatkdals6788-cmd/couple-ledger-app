@@ -229,9 +229,9 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
       <div className="grid grid-cols-1 lg:grid-cols-[310px_1fr] gap-4 items-start">
         {/* 그룹 목록 */}
         <section className="rounded-lg border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] overflow-hidden">
-          <div className="px-3.5 py-2.5 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-b border-[#d1d1d6] dark:border-[#38383a] flex items-center justify-between font-semibold">
-            <span>코드 그룹 (tb_code_group)</span>
-            <span className="text-[#636366] dark:text-[#98989d]">{groups.length}건</span>
+          <div className="px-3.5 py-2.5 bg-[#f7f7f5] dark:bg-[#202020] border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex items-center justify-between font-medium text-[#37352f] dark:text-[#e6e6e4]">
+            <span>코드 그룹 (TB_COMM_CODE_MST)</span>
+            <span className="text-[#787774] dark:text-[#9b9a97]">{groups.length}건</span>
           </div>
           <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
             {groups.map((g) => {
@@ -297,10 +297,10 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
         <section className="rounded-lg border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] overflow-hidden min-w-0">
           <div className="px-4 py-2.5 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-b border-[#d1d1d6] dark:border-[#38383a] flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className="font-semibold">
+              <span className="font-medium text-[#37352f] dark:text-[#e6e6e4]">
                 {selectedGroup
                   ? `${selectedGroup.groupName} (${selectedGroup.groupCode}) 상세 코드`
-                  : '상세 코드 (tb_code_detail)'}
+                  : '상세 코드 (TB_COMM_CODE_DTL)'}
               </span>
               {selectedGroup?.description && (
                 <span className="ml-2 text-[#636366] dark:text-[#98989d]">
