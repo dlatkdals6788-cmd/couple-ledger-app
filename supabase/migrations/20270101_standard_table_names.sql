@@ -24,6 +24,16 @@ begin
 end;
 $$;
 
+-- 이전 컬럼명(updated_at)을 참조하는 구 트리거가 rename 도중 UPDATE를 막지 않도록 임시 안전 처리
+create or replace function public.fn_touch_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  return new;
+end;
+$$;
+
 -- ----------------------------------------------------------------------------
 -- 1. 기존 테이블 & 컬럼 무손실 이름 변경 (존재하는 경우에만 수행)
 -- ----------------------------------------------------------------------------
