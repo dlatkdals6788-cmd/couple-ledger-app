@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Delete, X } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Delete, X } from 'lucide-react';
 import { evalCalcExpression } from '../domain/calculations';
+import { useIsDesktop } from '../hooks/useIsDesktop';
 import type {
   AccountCode,
   CodeMasterItem,
@@ -8,7 +9,14 @@ import type {
   EntryMode,
   JournalEntry,
 } from '../types/ledger';
-import { formatInputDateLabel, formatKrw, pad2 } from '../utils/format';
+import {
+  formatPcAmountInput,
+  formatYyyyMmDd,
+  parseYyyyMmDd,
+  sanitizeDateDigits,
+} from '../utils/dateInput';
+import { formatInputDateLabel, formatKrw, formatNumber, pad2 } from '../utils/format';
+import { AccountSelect } from './AccountSelect';
 
 interface EntryModalProps {
   open: boolean;
@@ -50,7 +58,9 @@ const CALC_KEYS: readonly { label: string; kind: 'op' | 'num' | 'eq' | 'back' | 
 ];
 
 /**
- * ⑤ 가계부 입력 모달 (100% 불투명 풀스크린/모달 · 신규/수정/삭제의 유일한 창구)
+ * ⑤ 가계부 입력 모달 (신규/수정/삭제의 유일한 창구)
+ * - PC(768px 이상): 크기 고정(700x540) 2열 노션 다이얼로그 · YYYYMMDD 숫자 입력 + 미니 달력 · 키보드 금액 입력 · 커스텀 통장 드롭다운
+ * - 모바일(768px 미만): iOS 스타일 풀스크린 시트 · 자동 키패드 팝업 제거(필요 시 금액/날짜 탭)
  */
 export function EntryModal({
   open,
@@ -65,14 +75,19 @@ export function EntryModal({
   onSave,
   onDelete,
 }: EntryModalProps) {
+  const isDesktop = useIsDesktop();
   const [mode, setMode] = useState<EntryMode>('withdraw');
   const [year, setYear] = useState(defaultYear);
   const [month, setMonth] = useState(defaultMonth);
   const [day, setDay] = useState(defaultDay);
+  const [dateText, setDateText] = useState(() =>
+    formatYyyyMmDd(defaultYear, defaultMonth, defaultDay),
+  );
   const [pickerYear, setPickerYear] = useState(defaultYear);
   const [pickerMonth, setPickerMonth] = useState(defaultMonth);
-  const [activePicker, setActivePicker] = useState<ActivePicker>('amount');
+  const [activePicker, setActivePicker] = useState<ActivePicker>('none');
   const [calcExpr, setCalcExpr] = useState('');
+  const [pcAmountText, setPcAmountText] = useState('');
   const [code, setCode] = useState<AccountCode>('C');
   const [fromCode, setFromCode] = useState<AccountCode>('A');
   const [toCode, setToCode] = useState<AccountCode>('B');
@@ -81,12 +96,17 @@ export function EntryModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const amountInputRef = useRef<HTMLInputElement>(null);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+
   const isEdit = Boolean(editingEntry);
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg('');
     setSubmitting(false);
+    // PC/모바일 모두 열릴 때 하단 키패드가 자동으로 튀어나오지 않도록 기본 닫힘
+    setActivePicker('none');
 
     if (editingEntry) {
       let nextMode: EntryMode = editingEntry.deposit > 0 ? 'deposit' : 'withdraw';
@@ -109,10 +129,11 @@ export function EntryModal({
       setYear(editingEntry.year);
       setMonth(editingEntry.month);
       setDay(editingEntry.day);
+      setDateText(formatYyyyMmDd(editingEntry.year, editingEntry.month, editingEntry.day));
       setPickerYear(editingEntry.year);
       setPickerMonth(editingEntry.month);
-      setActivePicker('none');
       setCalcExpr(String(amt));
+      setPcAmountText(amt > 0 ? formatNumber(amt) : '');
       setCode(editingEntry.code);
       setFromCode(nextFrom);
       setToCode(nextTo);
@@ -123,9 +144,9 @@ export function EntryModal({
       setYear(defaultYear);
       setMonth(defaultMonth);
       setDay(defaultDay);
+      setDateText(formatYyyyMmDd(defaultYear, defaultMonth, defaultDay));
       setPickerYear(defaultYear);
       setPickerMonth(defaultMonth);
-      setActivePicker('amount');
       const enabledCodes = codeMaster.filter((c) => c.active !== false);
       const fallbackCode = enabledCodes[0]?.code ?? codeMaster[0]?.code ?? 'C';
       const preferredCode =
@@ -137,20 +158,89 @@ export function EntryModal({
         enabledCodes[1]?.code ?? enabledCodes[0]?.code ?? codeMaster[1]?.code ?? initialFrom;
 
       setCalcExpr('');
+      setPcAmountText('');
       setCode(preferredCode);
       setFromCode(initialFrom);
       setToCode(initialTo);
       setDesc('');
       setMemo('');
     }
-  }, [open, editingEntry, counterpartEntry, defaultYear, defaultMonth, defaultDay, defaultAccountCode, codeMaster]);
+  }, [
+    open,
+    editingEntry,
+    counterpartEntry,
+    defaultYear,
+    defaultMonth,
+    defaultDay,
+    defaultAccountCode,
+    codeMaster,
+  ]);
+
+  // PC 신규 등록 시 금액 입력칸에 바로 포커스
+  useEffect(() => {
+    if (!open || !isDesktop || editingEntry) return;
+    const timer = window.setTimeout(() => {
+      amountInputRef.current?.focus();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [open, isDesktop, editingEntry]);
+
+  // PC 모달 ESC 닫기
+  useEffect(() => {
+    if (!open || !isDesktop) return;
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [open, isDesktop, onClose]);
 
   if (!open) return null;
 
   const activeCodes = codeMaster.filter(
     (c) => c.active !== false || c.code === code || c.code === fromCode || c.code === toCode,
   );
-  const evaluatedAmount = evalCalcExpression(calcExpr);
+  const pcAmountInfo = formatPcAmountInput(pcAmountText);
+  const evaluatedAmount = isDesktop ? pcAmountInfo.evaluated : evalCalcExpression(calcExpr);
+
+  const applyDate = (nextYear: number, nextMonth: number, nextDay: number) => {
+    setYear(nextYear);
+    setMonth(nextMonth);
+    setDay(nextDay);
+    setPickerYear(nextYear);
+    setPickerMonth(nextMonth);
+    setDateText(formatYyyyMmDd(nextYear, nextMonth, nextDay));
+    setErrorMsg('');
+  };
+
+  const handleDateTextChange = (raw: string) => {
+    const digits = sanitizeDateDigits(raw);
+    setDateText(digits);
+    setErrorMsg('');
+    const parsed = parseYyyyMmDd(digits);
+    if (parsed) {
+      setYear(parsed.year);
+      setMonth(parsed.month);
+      setDay(parsed.day);
+      setPickerYear(parsed.year);
+      setPickerMonth(parsed.month);
+    }
+  };
+
+  const handlePcAmountChange = (raw: string) => {
+    const info = formatPcAmountInput(raw);
+    setPcAmountText(info.display);
+    setCalcExpr(info.evaluated > 0 ? String(info.evaluated) : '');
+    setErrorMsg('');
+  };
+
+  const handlePcAmountBlur = () => {
+    if (pcAmountInfo.isExpression) {
+      setPcAmountText(pcAmountInfo.evaluated > 0 ? formatNumber(pcAmountInfo.evaluated) : '');
+    }
+  };
 
   const handleCalcKey = (label: string, kind: string) => {
     setErrorMsg('');
@@ -191,22 +281,37 @@ export function EntryModal({
 
   const handlePickToday = () => {
     const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    const d = now.getDate();
-    setYear(y);
-    setMonth(m);
-    setDay(d);
-    setPickerYear(y);
-    setPickerMonth(m);
-    setActivePicker('none');
+    applyDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    if (!isDesktop) {
+      setActivePicker('none');
+    }
   };
 
   const handleSubmit = async () => {
     setErrorMsg('');
+    let targetYear = year;
+    let targetMonth = month;
+    let targetDay = day;
+
+    if (isDesktop) {
+      const parsed = parseYyyyMmDd(dateText);
+      if (!parsed) {
+        setErrorMsg('날짜를 8자리 숫자(예: 20270101)로 정확히 입력해 주세요.');
+        dateInputRef.current?.focus();
+        return;
+      }
+      targetYear = parsed.year;
+      targetMonth = parsed.month;
+      targetDay = parsed.day;
+    }
+
     if (evaluatedAmount <= 0) {
       setErrorMsg('금액을 0원보다 크게 입력해 주세요.');
-      setActivePicker('amount');
+      if (isDesktop) {
+        amountInputRef.current?.focus();
+      } else {
+        setActivePicker('amount');
+      }
       return;
     }
     if (!desc.trim()) {
@@ -219,16 +324,16 @@ export function EntryModal({
       return;
     }
 
-    const maxDayInMonth = new Date(year, month, 0).getDate();
-    const safeDay = Math.max(1, Math.min(day, maxDayInMonth));
+    const maxDayInMonth = new Date(targetYear, targetMonth, 0).getDate();
+    const safeDay = Math.max(1, Math.min(targetDay, maxDayInMonth));
 
     setSubmitting(true);
     try {
       await onSave(
         {
           mode,
-          year,
-          month,
+          year: targetYear,
+          month: targetMonth,
           day: safeDay,
           code,
           fromCode,
@@ -259,18 +364,420 @@ export function EntryModal({
     }
   };
 
+  const handleInputEnter = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing && !submitting) {
+      event.preventDefault();
+      void handleSubmit();
+    }
+  };
+
   const firstDow = new Date(pickerYear, pickerMonth - 1, 1).getDay();
   const daysInPickerMonth = new Date(pickerYear, pickerMonth, 0).getDate();
+  const parsedDateText = parseYyyyMmDd(dateText);
+  const trailingCells = 42 - (firstDow + daysInPickerMonth);
 
+  // --------------------------------------------------------------------------
+  // PC 전용: 크기 고정(700x540) 2열 노션 다이얼로그
+  // --------------------------------------------------------------------------
+  if (isDesktop) {
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="가계부 입력"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="w-[700px] max-w-[92vw] h-[540px] max-h-[90vh] bg-white dark:bg-[#202020] rounded-xl border border-[#e3e3e0] dark:border-[#333333] shadow-2xl flex flex-col overflow-visible text-[#37352f] dark:text-[#e6e6e4]">
+          {/* 고정 상단 헤더 */}
+          <header className="px-5 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#242424] rounded-t-xl flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[15px] font-semibold tracking-tight">가계부 입력</h2>
+              <span className="px-1.5 py-0.5 rounded bg-[#efefec] dark:bg-[#333333] text-[10px] font-medium text-[#787774] dark:text-[#9b9a97]">
+                {isEdit ? '수정' : '신규'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 bg-[#efefec] dark:bg-[#2f2f2f] p-0.5 rounded-lg text-xs font-medium w-52">
+              {(
+                [
+                  ['deposit', '입금'],
+                  ['withdraw', '출금'],
+                  ['transfer', '이체'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => {
+                    setMode(value);
+                    setErrorMsg('');
+                  }}
+                  className={`py-1 rounded-md transition cursor-pointer ${
+                    mode === value
+                      ? 'bg-white dark:bg-[#424242] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                      : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              aria-label="닫기"
+              onClick={onClose}
+              className="w-7 h-7 rounded-md flex items-center justify-center text-[#787774] hover:bg-[#efefec] dark:hover:bg-[#333333] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </header>
+
+          {/* 고정 2열 본문 */}
+          <div className="flex-1 min-h-0 grid grid-cols-[268px_1fr] divide-x divide-[#e8e8e5] dark:divide-[#2f2f2f]">
+            {/* 좌측: YYYYMMDD 숫자 입력 + 항상 보이는 6행 고정 미니 달력 */}
+            <div className="p-4 flex flex-col bg-[#fbfbfa] dark:bg-[#1d1d1d]">
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="pc-entry-date"
+                  className="text-[11px] font-medium text-[#787774] dark:text-[#9b9a97]"
+                >
+                  날짜 (YYYYMMDD)
+                </label>
+                <button
+                  type="button"
+                  onClick={handlePickToday}
+                  className="text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:text-[#37352f] dark:hover:text-white underline underline-offset-2 cursor-pointer"
+                >
+                  오늘
+                </button>
+              </div>
+
+              <input
+                ref={dateInputRef}
+                id="pc-entry-date"
+                type="text"
+                inputMode="numeric"
+                maxLength={10}
+                value={dateText}
+                placeholder="예: 20270101"
+                onChange={(e) => handleDateTextChange(e.target.value)}
+                onKeyDown={handleInputEnter}
+                className={`w-full px-3 py-2 rounded-lg border font-mono text-sm font-semibold tabular-nums tracking-wider bg-white dark:bg-[#2a2a2a] outline-none transition ${
+                  dateText.length === 8 && !parsedDateText
+                    ? 'border-[#e03131] focus:ring-1 focus:ring-[#e03131]/30'
+                    : 'border-[#e3e3e0] dark:border-[#383838] focus:border-[#37352f] dark:focus:border-[#9b9a97]'
+                }`}
+              />
+
+              <div className="h-5 mt-1 flex items-center text-[11px] tabular-nums">
+                {parsedDateText ? (
+                  <span className="text-[#5a5854] dark:text-[#b8b8b5]">
+                    {formatInputDateLabel(
+                      parsedDateText.year,
+                      parsedDateText.month,
+                      parsedDateText.day,
+                    )}
+                  </span>
+                ) : dateText.length === 8 ? (
+                  <span className="text-[#c92a2a] dark:text-[#ff8787]">
+                    올바른 날짜가 아닙니다
+                  </span>
+                ) : (
+                  <span className="text-[#9b9a97]">8자리 숫자 입력 예: 20270101</span>
+                )}
+              </div>
+
+              {/* 미니 달력 (항상 6행 × 7열 = 42칸 고정 높이) */}
+              <div className="mt-2 pt-3 border-t border-[#e8e8e5] dark:border-[#2f2f2f] flex-1 flex flex-col">
+                <div className="flex items-center justify-between mb-2">
+                  <button
+                    type="button"
+                    aria-label="이전 달"
+                    onClick={() => {
+                      if (pickerMonth === 1) {
+                        setPickerYear((y) => y - 1);
+                        setPickerMonth(12);
+                      } else {
+                        setPickerMonth((m) => m - 1);
+                      }
+                    }}
+                    className="w-6 h-6 rounded flex items-center justify-center text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-xs font-semibold tabular-nums">
+                    {pickerYear}년 {pad2(pickerMonth)}월
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="다음 달"
+                    onClick={() => {
+                      if (pickerMonth === 12) {
+                        setPickerYear((y) => y + 1);
+                        setPickerMonth(1);
+                      } else {
+                        setPickerMonth((m) => m + 1);
+                      }
+                    }}
+                    className="w-6 h-6 rounded flex items-center justify-center text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-7 gap-y-0.5 text-center">
+                  {['일', '월', '화', '수', '목', '금', '토'].map((dw, idx) => (
+                    <div
+                      key={dw}
+                      className={`text-[10px] font-medium h-6 flex items-center justify-center ${
+                        idx === 0
+                          ? 'text-[#c92a2a] dark:text-[#ff8787]'
+                          : idx === 6
+                            ? 'text-[#1c7ed6] dark:text-[#74c0fc]'
+                            : 'text-[#787774] dark:text-[#9b9a97]'
+                      }`}
+                    >
+                      {dw}
+                    </div>
+                  ))}
+                  {Array.from({ length: firstDow }).map((_, idx) => (
+                    <div key={`lead-${idx}`} className="h-8" />
+                  ))}
+                  {Array.from({ length: daysInPickerMonth }, (_, idx) => idx + 1).map((d) => {
+                    const isSelected =
+                      parsedDateText?.year === pickerYear &&
+                      parsedDateText?.month === pickerMonth &&
+                      parsedDateText?.day === d;
+                    const dow = (firstDow + d - 1) % 7;
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => applyDate(pickerYear, pickerMonth, d)}
+                        className={`h-8 w-full rounded-md text-xs font-medium tabular-nums cursor-pointer transition ${
+                          isSelected
+                            ? 'bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-semibold'
+                            : dow === 0
+                              ? 'text-[#c92a2a] dark:text-[#ff8787] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f]'
+                              : dow === 6
+                                ? 'text-[#1c7ed6] dark:text-[#74c0fc] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f]'
+                                : 'text-[#37352f] dark:text-[#e6e6e4] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f]'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    );
+                  })}
+                  {Array.from({ length: Math.max(0, trailingCells) }).map((_, idx) => (
+                    <div key={`trail-${idx}`} className="h-8" />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 우측: 키보드 입력 폼 (숫자 키패드 없음) */}
+            <div className="p-5 flex flex-col justify-between overflow-visible">
+              <div className="space-y-4">
+                {/* 금액 (키보드 전용 + 간단 수식 지원) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="pc-entry-amount"
+                      className="text-[11px] font-medium text-[#787774] dark:text-[#9b9a97]"
+                    >
+                      금액 (원)
+                    </label>
+                    <span className="text-[10px] text-[#9b9a97]">
+                      수식 가능 예: 15000+3000
+                    </span>
+                  </div>
+                  <div className="relative flex items-center">
+                    <input
+                      ref={amountInputRef}
+                      id="pc-entry-amount"
+                      type="text"
+                      inputMode="numeric"
+                      value={pcAmountText}
+                      placeholder="0"
+                      onChange={(e) => handlePcAmountChange(e.target.value)}
+                      onBlur={handlePcAmountBlur}
+                      onKeyDown={handleInputEnter}
+                      className={`w-full pl-3 pr-9 py-2.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-right text-xl font-bold tabular-nums outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97] transition ${
+                        mode === 'deposit'
+                          ? 'text-[#1c7ed6] dark:text-[#74c0fc]'
+                          : mode === 'withdraw'
+                            ? 'text-[#c92a2a] dark:text-[#ff8787]'
+                            : 'text-[#37352f] dark:text-white'
+                      }`}
+                    />
+                    <span className="absolute right-3 text-xs font-medium text-[#787774] dark:text-[#9b9a97] pointer-events-none">
+                      원
+                    </span>
+                  </div>
+                  <div className="h-4 mt-1 text-right text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
+                    {pcAmountInfo.isExpression ? `= ${formatKrw(pcAmountInfo.evaluated)}` : ''}
+                  </div>
+                </div>
+
+                {/* 통장 선택 (커스텀 노션 드롭다운) */}
+                {mode === 'transfer' ? (
+                  <div className="grid grid-cols-[1fr_auto_1fr] gap-2 items-end">
+                    <AccountSelect
+                      label="보내는 통장"
+                      value={fromCode}
+                      options={activeCodes}
+                      onChange={(next) => {
+                        setFromCode(next);
+                        setErrorMsg('');
+                      }}
+                    />
+                    <button
+                      type="button"
+                      aria-label="보내는 통장과 받는 통장 바꾸기"
+                      title="보내는/받는 통장 바꾸기"
+                      onClick={() => {
+                        setFromCode(toCode);
+                        setToCode(fromCode);
+                        setErrorMsg('');
+                      }}
+                      className="h-[38px] w-8 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-[#f7f7f5] dark:bg-[#2b2b2b] hover:bg-[#efefec] dark:hover:bg-[#333333] flex items-center justify-center text-[#5a5854] dark:text-[#b8b8b5] cursor-pointer transition"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                    </button>
+                    <AccountSelect
+                      label="받는 통장"
+                      value={toCode}
+                      options={activeCodes}
+                      align="right"
+                      onChange={(next) => {
+                        setToCode(next);
+                        setErrorMsg('');
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <AccountSelect
+                    label="자산(통장)"
+                    value={code}
+                    options={activeCodes}
+                    onChange={(next) => {
+                      setCode(next);
+                      setErrorMsg('');
+                    }}
+                  />
+                )}
+
+                {/* 내용 */}
+                <div>
+                  <label
+                    htmlFor="pc-entry-desc"
+                    className="block text-[11px] font-medium text-[#787774] dark:text-[#9b9a97] mb-1"
+                  >
+                    내용
+                  </label>
+                  <input
+                    id="pc-entry-desc"
+                    type="text"
+                    value={desc}
+                    placeholder="예: 마트 장보기, 월급 입금"
+                    onChange={(e) => {
+                      setDesc(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    onKeyDown={handleInputEnter}
+                    className="w-full px-3 py-2 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-[13px] outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
+                  />
+                </div>
+
+                {/* 비고 */}
+                <div>
+                  <label
+                    htmlFor="pc-entry-memo"
+                    className="block text-[11px] font-medium text-[#787774] dark:text-[#9b9a97] mb-1"
+                  >
+                    비고
+                  </label>
+                  <input
+                    id="pc-entry-memo"
+                    type="text"
+                    value={memo}
+                    placeholder="선택 입력"
+                    onChange={(e) => setMemo(e.target.value)}
+                    onKeyDown={handleInputEnter}
+                    className="w-full px-3 py-2 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-[13px] outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
+                  />
+                </div>
+              </div>
+
+              {/* 고정 높이 피드백 영역 (에러·안내로 팝업 크기가 흔들리지 않도록) */}
+              <div className="h-9 flex items-center mt-2">
+                {errorMsg ? (
+                  <div className="w-full rounded-md bg-[#fff5f5] dark:bg-[#3a1f1f] border border-[#f5c2c0] dark:border-[#632f2f] px-3 py-1.5 text-xs font-medium text-[#c92a2a] dark:text-[#ff8787] truncate">
+                    {errorMsg}
+                  </div>
+                ) : isEdit && editingEntry?.transferGroupId ? (
+                  <p className="text-[11px] text-[#787774] dark:text-[#9b9a97] truncate">
+                    ※ 이체 내역 수정·삭제 시 연결된 상대 통장 거래(2줄)도 함께 반영됩니다.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {/* 고정 하단 푸터 */}
+          <footer className="px-5 py-3 border-t border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#242424] rounded-b-xl flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-3">
+              {isEdit && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleDelete()}
+                  className="px-3.5 py-1.5 rounded-lg border border-[#f5c2c0] dark:border-[#632f2f] bg-[#fff5f5] dark:bg-[#3a1f1f] hover:bg-[#ffe3e3] dark:hover:bg-[#4a2626] text-[#c92a2a] dark:text-[#ff8787] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  삭제
+                </button>
+              )}
+              <span className="text-[11px] text-[#9b9a97]">Enter 저장 · Esc 닫기</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3.5 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2b2b2b] hover:bg-[#efefec] dark:hover:bg-[#333333] text-xs font-medium cursor-pointer"
+              >
+                닫기
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSubmit()}
+                className="px-4 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {submitting ? '저장 중...' : '저장'}
+              </button>
+            </div>
+          </footer>
+        </div>
+      </div>
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 모바일 전용: 기존 iOS 스타일 풀스크린 시트 (초기 키패드 자동 열림 없음 + 커스텀 드롭다운)
+  // --------------------------------------------------------------------------
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#f2f2f7] dark:bg-black md:bg-black/50 flex items-stretch md:items-center justify-center"
+      className="fixed inset-0 z-50 bg-[#f2f2f7] dark:bg-black flex items-stretch justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="가계부 입력"
     >
-      {/* 100% 불투명 모달 컨테이너 */}
-      <div className="w-full h-full pt-[var(--ios-top-edge,0px)] md:pt-0 md:h-auto md:max-h-[90vh] md:max-w-md bg-[#f2f2f7] dark:bg-[#141416] md:rounded-3xl md:border md:border-[#d1d1d6] dark:md:border-[#38383a] md:shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full h-full pt-[var(--ios-top-edge,0px)] bg-[#f2f2f7] dark:bg-[#141416] flex flex-col overflow-hidden">
         {/* 상단 헤더 */}
         <header className="bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#2c2c2e] px-4 py-3.5 flex items-center justify-between shrink-0">
           <button
@@ -321,13 +828,13 @@ export function EntryModal({
             </div>
           )}
 
-          {/* 그룹 폼 카드 */}
-          <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs text-sm">
+          {/* 그룹 폼 카드 (드롭다운 팝오버가 잘리지 않도록 overflow-visible) */}
+          <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-visible shadow-2xs text-sm">
             {/* 날짜 행 */}
             <button
               type="button"
               onClick={() => setActivePicker((prev) => (prev === 'date' ? 'none' : 'date'))}
-              className={`w-full px-4 py-3.5 flex items-center justify-between text-left cursor-pointer transition ${
+              className={`w-full px-4 py-3.5 rounded-t-2xl flex items-center justify-between text-left cursor-pointer transition ${
                 activePicker === 'date'
                   ? 'bg-[#f2f2f7] dark:bg-[#2c2c2e]'
                   : 'bg-white dark:bg-[#1c1c1e]'
@@ -378,62 +885,68 @@ export function EntryModal({
               </div>
             </button>
 
-            {/* 자산(통장) */}
+            {/* 자산(통장) — 커스텀 AccountSelect */}
             {mode === 'transfer' ? (
               <>
-                <label className="px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="px-4 py-2.5 flex items-center justify-between gap-3">
                   <span className="text-[#636366] dark:text-[#98989d] font-medium shrink-0">
                     보내는 통장
                   </span>
-                  <select
+                  <AccountSelect
+                    compact
+                    align="right"
+                    ariaLabel="보내는 통장"
                     value={fromCode}
-                    onChange={(e) => setFromCode(e.target.value)}
-                    onFocus={() => setActivePicker('none')}
-                    className="text-right text-[16px] font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
-                  >
-                    {activeCodes.map((a) => (
-                      <option key={a.code} value={a.code} className="dark:bg-[#1c1c1e]">
-                        {a.code} · {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="px-4 py-3.5 flex items-center justify-between gap-3">
+                    options={activeCodes}
+                    onChange={(next) => {
+                      setFromCode(next);
+                      setErrorMsg('');
+                    }}
+                    onOpenChange={(isOpen) => {
+                      if (isOpen) setActivePicker('none');
+                    }}
+                  />
+                </div>
+                <div className="px-4 py-2.5 flex items-center justify-between gap-3">
                   <span className="text-[#636366] dark:text-[#98989d] font-medium shrink-0">
                     받는 통장
                   </span>
-                  <select
+                  <AccountSelect
+                    compact
+                    align="right"
+                    ariaLabel="받는 통장"
                     value={toCode}
-                    onChange={(e) => setToCode(e.target.value)}
-                    onFocus={() => setActivePicker('none')}
-                    className="text-right text-[16px] font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
-                  >
-                    {activeCodes.map((a) => (
-                      <option key={a.code} value={a.code} className="dark:bg-[#1c1c1e]">
-                        {a.code} · {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    options={activeCodes}
+                    onChange={(next) => {
+                      setToCode(next);
+                      setErrorMsg('');
+                    }}
+                    onOpenChange={(isOpen) => {
+                      if (isOpen) setActivePicker('none');
+                    }}
+                  />
+                </div>
               </>
             ) : (
-              <label className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
                 <span className="text-[#636366] dark:text-[#98989d] font-medium shrink-0">
                   자산(통장)
                 </span>
-                <select
+                <AccountSelect
+                  compact
+                  align="right"
+                  ariaLabel="자산(통장)"
                   value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  onFocus={() => setActivePicker('none')}
-                  className="text-right text-[16px] font-semibold text-[#1c1c1e] dark:text-[#f2f2f7] bg-transparent outline-none cursor-pointer"
-                >
-                  {activeCodes.map((a) => (
-                    <option key={a.code} value={a.code} className="dark:bg-[#1c1c1e]">
-                      {a.code} · {a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={activeCodes}
+                  onChange={(next) => {
+                    setCode(next);
+                    setErrorMsg('');
+                  }}
+                  onOpenChange={(isOpen) => {
+                    if (isOpen) setActivePicker('none');
+                  }}
+                />
+              </div>
             )}
 
             {/* 내용 */}
@@ -450,7 +963,7 @@ export function EntryModal({
             </label>
 
             {/* 비고 */}
-            <label className="px-4 py-3.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-3.5 rounded-b-2xl flex items-center justify-between gap-3">
               <span className="text-[#636366] dark:text-[#98989d] font-medium shrink-0">비고</span>
               <input
                 type="text"
@@ -580,9 +1093,7 @@ export function EntryModal({
                     key={d}
                     type="button"
                     onClick={() => {
-                      setYear(pickerYear);
-                      setMonth(pickerMonth);
-                      setDay(d);
+                      applyDate(pickerYear, pickerMonth, d);
                       setActivePicker('none');
                     }}
                     className={`h-9 rounded-xl text-sm font-semibold tabular-nums cursor-pointer transition ${
@@ -603,7 +1114,7 @@ export function EntryModal({
           </div>
         )}
 
-        {/* 하단 계산기 키패드 */}
+        {/* 하단 계산기 키패드 (모바일 전용 · 금액 행 터치 시에만 표시) */}
         {activePicker === 'amount' && (
           <div className="bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#38383a] shrink-0">
             <div className="px-4 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-b border-[#e5e5ea] dark:border-[#38383a] flex items-center justify-between text-xs">

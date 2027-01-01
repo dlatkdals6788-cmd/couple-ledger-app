@@ -14,6 +14,7 @@ import { DayDetailSheet } from './components/DayDetailSheet';
 import { EntryModal } from './components/EntryModal';
 import { parseAndValidateBackupJson } from './domain/backup';
 import { exportEntriesToCsv, importEntriesFromCsv } from './domain/csv';
+import { useIsDesktop } from './hooks/useIsDesktop';
 import { AssetsPage } from './pages/AssetsPage';
 import { CodeManagePage } from './pages/CodeManagePage';
 import { LedgerCalendarPage } from './pages/LedgerCalendarPage';
@@ -107,6 +108,7 @@ function formatNowTime(): string {
  * - 설정에서 사본 시트 URL 연결 시: GoogleSheetsRepository로 즉시 전환
  */
 export default function App() {
+  const isDesktop = useIsDesktop();
   const [activeTab, setActiveTab] = useState<AppTab>('ledger');
   const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
   const [supabaseConfig, setSupabaseConfig] = useState<SavedSupabaseConnection>(() =>
@@ -1162,10 +1164,12 @@ export default function App() {
 
         <main
           ref={mainScrollRef}
-          className={`flex-1 flex flex-col md:block md:min-h-0 w-full mx-auto md:overflow-y-auto md:pb-8 ${
-            activeTab === 'plan' || activeTab === 'master' || activeTab === 'codes'
-              ? 'max-w-6xl bg-[#f2f2f7] dark:bg-black md:bg-white md:dark:bg-[#191919]'
-              : 'max-w-2xl bg-[#f2f2f7] dark:bg-black'
+          className={`flex-1 flex flex-col md:block md:min-h-0 w-full mx-auto bg-[#f2f2f7] dark:bg-black md:max-w-none md:bg-white md:dark:bg-[#191919] ${
+            activeTab === 'ledger' || activeTab === 'assets'
+              ? 'max-w-2xl md:h-full md:overflow-hidden md:pb-0'
+              : activeTab === 'plan' || activeTab === 'master' || activeTab === 'codes'
+                ? 'max-w-6xl md:overflow-y-auto md:pb-8'
+                : 'max-w-2xl md:overflow-y-auto md:pb-8'
           }`}
         >
           {activeTab === 'ledger' && (
@@ -1175,12 +1179,18 @@ export default function App() {
               selectedDay={selectedDay}
               daySheetOpen={daySheetOpen}
               entries={entries}
+              codeMaster={codeMaster}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
               onSelectDay={(d) => {
                 setSelectedDay(d);
-                setDaySheetOpen(true);
+                if (!isDesktop) {
+                  setDaySheetOpen(true);
+                }
               }}
+              onChangeDay={(d) => setSelectedDay(d)}
+              onAddNew={handleOpenNewModal}
+              onEditEntry={handleOpenEditModal}
             />
           )}
 
@@ -1197,6 +1207,10 @@ export default function App() {
                 scrollToTop();
               }}
               onEditEntry={handleOpenEditModal}
+              onAddNew={(accountCode) => {
+                setSelectedAssetCode(accountCode);
+                handleOpenNewModal();
+              }}
               onScrollReset={scrollToTop}
             />
           )}
@@ -1215,48 +1229,54 @@ export default function App() {
           )}
 
           {activeTab === 'plan' && (
-            <MonthlyPlanPage
-              repository={
-                isSupabaseConnected && activeRepository instanceof SupabaseRepository
-                  ? activeRepository
-                  : null
-              }
-              year={year}
-              month={month}
-              onPrevMonth={handlePrevMonth}
-              onNextMonth={handleNextMonth}
-              onRefreshLedger={async () => {
-                await loadFromRepository(activeRepository, false, { silent: true });
-              }}
-              onNotify={showToast}
-            />
+            <div className="md:max-w-6xl md:mx-auto">
+              <MonthlyPlanPage
+                repository={
+                  isSupabaseConnected && activeRepository instanceof SupabaseRepository
+                    ? activeRepository
+                    : null
+                }
+                year={year}
+                month={month}
+                onPrevMonth={handlePrevMonth}
+                onNextMonth={handleNextMonth}
+                onRefreshLedger={async () => {
+                  await loadFromRepository(activeRepository, false, { silent: true });
+                }}
+                onNotify={showToast}
+              />
+            </div>
           )}
 
           {activeTab === 'master' && (
-            <MasterDataPage
-              repository={
-                isSupabaseConnected && activeRepository instanceof SupabaseRepository
-                  ? activeRepository
-                  : null
-              }
-              codeMaster={codeMaster}
-              openingBalances={openingBalances}
-              onRefreshLedger={async () => {
-                await loadFromRepository(activeRepository, false, { silent: true });
-              }}
-              onNotify={showToast}
-            />
+            <div className="md:max-w-6xl md:mx-auto">
+              <MasterDataPage
+                repository={
+                  isSupabaseConnected && activeRepository instanceof SupabaseRepository
+                    ? activeRepository
+                    : null
+                }
+                codeMaster={codeMaster}
+                openingBalances={openingBalances}
+                onRefreshLedger={async () => {
+                  await loadFromRepository(activeRepository, false, { silent: true });
+                }}
+                onNotify={showToast}
+              />
+            </div>
           )}
 
           {activeTab === 'codes' && (
-            <CodeManagePage
-              repository={
-                isSupabaseConnected && activeRepository instanceof SupabaseRepository
-                  ? activeRepository
-                  : null
-              }
-              onNotify={showToast}
-            />
+            <div className="md:max-w-6xl md:mx-auto">
+              <CodeManagePage
+                repository={
+                  isSupabaseConnected && activeRepository instanceof SupabaseRepository
+                    ? activeRepository
+                    : null
+                }
+                onNotify={showToast}
+              />
+            </div>
           )}
 
           {activeTab === 'settings' && (
@@ -1339,9 +1359,9 @@ export default function App() {
         </button>
       )}
 
-      {/* ① 가계부 하단 일자 상세 패널 */}
+      {/* ① 가계부 하단 일자 상세 패널 (모바일 전용 · PC는 우측 고정 패널 사용) */}
       <DayDetailSheet
-        open={activeTab === 'ledger' && daySheetOpen}
+        open={!isDesktop && activeTab === 'ledger' && daySheetOpen}
         year={year}
         month={month}
         day={selectedDay}

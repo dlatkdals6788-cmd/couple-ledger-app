@@ -148,7 +148,15 @@ export function SettingsPage({
   };
 
   return (
-    <div className="p-4 space-y-5 text-xs">
+    <div className="p-4 md:p-6 md:max-w-4xl md:mx-auto space-y-5 text-xs">
+      <div className="hidden md:block border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4">
+        <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
+          설정
+        </h1>
+        <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-1">
+          화면 테마, Supabase DB / Google 시트 연결, 데이터 백업 및 복원을 관리합니다.
+        </p>
+      </div>
       {/* 화면 테마 선택 (일반 모드 / 다크 모드) */}
       <section className="space-y-1.5">
         <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">화면 테마</div>
