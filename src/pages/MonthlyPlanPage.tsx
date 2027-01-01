@@ -1,0 +1,616 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Calculator, ChevronLeft, ChevronRight, Copy, RefreshCw, Save } from 'lucide-react';
+import { PlanCalcModal } from '../components/PlanCalcModal';
+import {
+  calculateOwnerSettlement,
+  getPreviousYearMonth,
+  isPlanItemActiveForYm,
+} from '../domain/planUtils';
+import type { SupabaseRepository, TbPlanMonInfoRow } from '../repositories/SupabaseRepository';
+import {
+  getActiveCodes,
+  resolveCodeName,
+  type CodeDetailItem,
+  type FixedExpenseItem,
+  type PlanCalcDetail,
+  type PlanItemMaster,
+} from '../types/master';
+import { formatKrw, formatNumber } from '../utils/format';
+
+interface MonthlyPlanPageProps {
+  repository: SupabaseRepository | null;
+  year: number;
+  month: number;
+  onPrevMonth: () => void;
+  onNextMonth: () => void;
+  onRefreshLedger: () => Promise<void>;
+  onNotify: (msg: string, kind?: 'ok' | 'err') => void;
+}
+
+interface DraftPlanRow {
+  rowKey: string;
+  ownerName: '상민' | '은지';
+  itemCode: string | null;
+  itemName: string;
+  signCode: 'IN' | 'OUT';
+  mobileGroupCode: string;
+  calcTypeCode: string;
+  amount: number;
+  sortOrder: number;
+}
+
+type DetailLite = Omit<PlanCalcDetail, 'id' | 'year' | 'month' | 'planItemCode'>;
+
+function parseDigits(raw: string): number {
+  const digits = raw.replace(/[^0-9]/g, '');
+  return digits ? Number(digits) : 0;
+}
+
+function buildDraftRowsForMonth(
+  planMasters: readonly PlanItemMaster[],
+  savedRows: readonly TbPlanMonInfoRow[],
+  year: number,
+  month: number,
+): DraftPlanRow[] {
+  const result: DraftPlanRow[] = [];
+  const usedSavedKeys = new Set<string>();
+
+  const findSaved = (master: PlanItemMaster): TbPlanMonInfoRow | undefined => {
+    const byCode = savedRows.find((r) => r.item_cd && r.item_cd === master.itemCode);
+    if (byCode) {
+      usedSavedKeys.add(`${byCode.owner_nm}::${byCode.item_nm}`);
+      return byCode;
+    }
+    const byName = savedRows.find(
+      (r) => r.owner_nm === master.ownerName && r.item_nm.trim() === master.itemName.trim(),
+    );
+    if (byName) {
+      usedSavedKeys.add(`${byName.owner_nm}::${byName.item_nm}`);
+      return byName;
+    }
+    return undefined;
+  };
+
+  for (const owner of ['상민', '은지'] as const) {
+    const masters = planMasters
+      .filter((m) => m.ownerName === owner)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.itemCode.localeCompare(b.itemCode));
+
+    for (const master of masters) {
+      const saved = findSaved(master);
+      const isVisible = isPlanItemActiveForYm(master, year, month) || Boolean(saved);
+      if (!isVisible) continue;
+      result.push({
+        rowKey: master.itemCode,
+        ownerName: owner,
+        itemCode: master.itemCode,
+        itemName: master.itemName,
+        signCode: master.signCode,
+        mobileGroupCode: master.mobileGroupCode,
+        calcTypeCode: master.calcTypeCode || 'NONE',
+        amount: saved ? Math.max(0, Math.round(Number(saved.plan_amt) || 0)) : 0,
+        sortOrder: master.sortOrder,
+      });
+    }
+
+    // 기준정보에 아직 연결되지 않은 기존 시트/레거시 월정산 행도 누락 없이 유지
+    const legacyRows = savedRows
+      .filter((r) => r.owner_nm === owner && !usedSavedKeys.has(`${r.owner_nm}::${r.item_nm}`))
+      .sort((a, b) => a.sort_no - b.sort_no);
+
+    for (const leg of legacyRows) {
+      result.push({
+        rowKey: `legacy::${owner}::${leg.item_nm}`,
+        ownerName: owner,
+        itemCode: leg.item_cd ?? null,
+        itemName: leg.item_nm,
+        signCode: leg.sign_cd === 'IN' ? 'IN' : 'OUT',
+        mobileGroupCode: leg.sign_cd === 'IN' ? 'INCOME' : 'CARD',
+        calcTypeCode: 'NONE',
+        amount: Math.max(0, Math.round(Number(leg.plan_amt) || 0)),
+        sortOrder: 900 + (Number(leg.sort_no) || 0),
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * PC 전용 월정산 · 계산기 화면 (노션 미니멀 스타일)
+ * - TB_PLAN_ITEM_MST 유효기간 기준으로 상민/은지 정산 항목 자동 구성
+ * - 전월 전체 불러오기, 항목별 계산기/고정지출 계산기 팝업(TB_PLAN_CALC_DTL), 원클릭 DB 저장
+ */
+export function MonthlyPlanPage({
+  repository,
+  year,
+  month,
+  onPrevMonth,
+  onNextMonth,
+  onRefreshLedger,
+  onNotify,
+}: MonthlyPlanPageProps) {
+  const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
+  const [fixedMasters, setFixedMasters] = useState<FixedExpenseItem[]>([]);
+  const [draftRows, setDraftRows] = useState<DraftPlanRow[]>([]);
+  const [calcDetailsMap, setCalcDetailsMap] = useState<Record<string, DetailLite[]>>({});
+  const [touchedCalcCodes, setTouchedCalcCodes] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [copyingPrev, setCopyingPrev] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [modalRowKey, setModalRowKey] = useState<string | null>(null);
+
+  const loadMonthData = useCallback(async () => {
+    if (!repository) return;
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [details, masters, fixed, savedRows, calcDetails] = await Promise.all([
+        repository.getCodeDetails(),
+        repository.getPlanItemMasters(),
+        repository.getFixedExpenseItems(),
+        repository.getMonthlyPlanRows(year, month),
+        repository.getPlanCalcDetails(year, month),
+      ]);
+      setCodeDetails(details);
+      setFixedMasters(fixed.filter((f) => f.active));
+      setDraftRows(buildDraftRowsForMonth(masters, savedRows, year, month));
+
+      const detailMap: Record<string, DetailLite[]> = {};
+      for (const d of calcDetails) {
+        if (!detailMap[d.planItemCode]) detailMap[d.planItemCode] = [];
+        detailMap[d.planItemCode].push({
+          subItemName: d.subItemName,
+          categoryCode: d.categoryCode,
+          amount: d.amount,
+          sortOrder: d.sortOrder,
+          memo: d.memo,
+        });
+      }
+      setCalcDetailsMap(detailMap);
+      setTouchedCalcCodes(new Set());
+      setDirty(false);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : '월정산 데이터를 불러오지 못했습니다.');
+    } finally {
+      setLoading(false);
+    }
+  }, [repository, year, month]);
+
+  useEffect(() => {
+    void loadMonthData();
+  }, [loadMonthData]);
+
+  const fixedCatCodes = useMemo(() => getActiveCodes(codeDetails, 'FIXED_CAT'), [codeDetails]);
+
+  const sangminRows = useMemo(
+    () => draftRows.filter((r) => r.ownerName === '상민'),
+    [draftRows],
+  );
+  const eunjiRows = useMemo(
+    () => draftRows.filter((r) => r.ownerName === '은지'),
+    [draftRows],
+  );
+
+  const sangminTotals = useMemo(() => calculateOwnerSettlement(sangminRows), [sangminRows]);
+  const eunjiTotals = useMemo(() => calculateOwnerSettlement(eunjiRows), [eunjiRows]);
+  const combinedRemaining = sangminTotals.remaining + eunjiTotals.remaining;
+
+  const activeModalRow = useMemo(
+    () => (modalRowKey ? draftRows.find((r) => r.rowKey === modalRowKey) ?? null : null),
+    [draftRows, modalRowKey],
+  );
+
+  const activeModalDefaults = useMemo(() => {
+    if (!activeModalRow?.itemCode) return [];
+    return fixedMasters
+      .filter((f) => f.planItemCode === activeModalRow.itemCode)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+  }, [fixedMasters, activeModalRow]);
+
+  if (!repository) {
+    return (
+      <div className="p-6">
+        <div className="rounded-lg border border-[#e3e3e0] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] p-6 text-sm text-[#5a5854] dark:text-[#b8b8b5] leading-relaxed">
+          PC <strong>월정산 · 계산기</strong> 화면은{' '}
+          <strong>Supabase DB 로그인 연결</strong> 후 사용할 수 있습니다.
+          <br />
+          왼쪽 메뉴의 <strong>설정</strong>에서 먼저 Supabase DB에 연결해 주세요.
+        </div>
+      </div>
+    );
+  }
+
+  const handleAmountChange = (rowKey: string, nextAmount: number) => {
+    setDraftRows((prev) =>
+      prev.map((r) => (r.rowKey === rowKey ? { ...r, amount: nextAmount } : r)),
+    );
+    setDirty(true);
+  };
+
+  const handleCopyPrevMonth = async () => {
+    setCopyingPrev(true);
+    try {
+      const prev = getPreviousYearMonth(year, month);
+      const [prevRows, prevDetails] = await Promise.all([
+        repository.getMonthlyPlanRows(prev.year, prev.month),
+        repository.getPlanCalcDetails(prev.year, prev.month),
+      ]);
+
+      if (prevRows.length === 0 && prevDetails.length === 0) {
+        onNotify(`${prev.year}년 ${prev.month}월에 저장된 월정산 데이터가 없습니다.`, 'err');
+        return;
+      }
+
+      const prevByCode = new Map<string, number>();
+      const prevByName = new Map<string, number>();
+      for (const r of prevRows) {
+        const amt = Math.max(0, Math.round(Number(r.plan_amt) || 0));
+        if (r.item_cd) prevByCode.set(r.item_cd, amt);
+        prevByName.set(`${r.owner_nm}::${r.item_nm.trim()}`, amt);
+      }
+
+      let matchedCount = 0;
+      setDraftRows((current) =>
+        current.map((row) => {
+          const fromCode = row.itemCode ? prevByCode.get(row.itemCode) : undefined;
+          const fromName = prevByName.get(`${row.ownerName}::${row.itemName.trim()}`);
+          const resolved = fromCode !== undefined ? fromCode : fromName;
+          if (resolved !== undefined) {
+            matchedCount += 1;
+            return { ...row, amount: resolved };
+          }
+          return row;
+        }),
+      );
+
+      if (prevDetails.length > 0) {
+        const nextMap: Record<string, DetailLite[]> = { ...calcDetailsMap };
+        const nextTouched = new Set(touchedCalcCodes);
+        const grouped = new Map<string, DetailLite[]>();
+        for (const d of prevDetails) {
+          if (!grouped.has(d.planItemCode)) grouped.set(d.planItemCode, []);
+          grouped.get(d.planItemCode)!.push({
+            subItemName: d.subItemName,
+            categoryCode: d.categoryCode,
+            amount: d.amount,
+            sortOrder: d.sortOrder,
+            memo: d.memo,
+          });
+        }
+        const activeCodes = new Set(
+          draftRows.map((r) => r.itemCode).filter((c): c is string => Boolean(c)),
+        );
+        for (const [code, list] of grouped.entries()) {
+          if (activeCodes.has(code)) {
+            nextMap[code] = list;
+            nextTouched.add(code);
+          }
+        }
+        setCalcDetailsMap(nextMap);
+        setTouchedCalcCodes(nextTouched);
+      }
+
+      setDirty(true);
+      onNotify(
+        `${prev.year}년 ${prev.month}월 값(${matchedCount}개 항목)을 불러왔습니다. 확인 후 [저장]을 눌러 주세요.`,
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '전월 불러오기 실패', 'err');
+    } finally {
+      setCopyingPrev(false);
+    }
+  };
+
+  const handleApplyCalc = (total: number, details: DetailLite[]) => {
+    if (!activeModalRow) return;
+    setDraftRows((prev) =>
+      prev.map((r) => (r.rowKey === activeModalRow.rowKey ? { ...r, amount: total } : r)),
+    );
+    if (activeModalRow.itemCode) {
+      const code = activeModalRow.itemCode;
+      setCalcDetailsMap((prev) => ({ ...prev, [code]: details }));
+      setTouchedCalcCodes((prev) => {
+        const next = new Set(prev);
+        next.add(code);
+        return next;
+      });
+    }
+    setDirty(true);
+    setModalRowKey(null);
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await repository.saveMonthlyPlan(
+        year,
+        month,
+        draftRows.map((r) => ({
+          ownerName: r.ownerName,
+          itemName: r.itemName,
+          itemCode: r.itemCode,
+          signCode: r.signCode,
+          amount: r.amount,
+          sortOrder: r.sortOrder,
+        })),
+      );
+
+      for (const itemCode of touchedCalcCodes) {
+        const details = calcDetailsMap[itemCode] ?? [];
+        await repository.savePlanCalcDetails(year, month, itemCode, details);
+      }
+
+      setTouchedCalcCodes(new Set());
+      setDirty(false);
+      await onRefreshLedger();
+      await loadMonthData();
+      onNotify(`${year}년 ${month}월 월정산을 저장했습니다.`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '월정산 저장 중 오류가 발생했습니다.', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderOwnerCard = (
+    ownerTitle: string,
+    rows: readonly DraftPlanRow[],
+    totals: ReturnType<typeof calculateOwnerSettlement>,
+  ) => (
+    <section className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] flex flex-col overflow-hidden">
+      <div className="px-4 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#f7f7f5] dark:bg-[#262626] flex items-center justify-between">
+        <h2 className="text-[13px] font-semibold text-[#37352f] dark:text-[#e6e6e4]">
+          {ownerTitle}
+        </h2>
+        <span className="text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
+          {rows.length}개 항목
+        </span>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="px-4 py-10 text-center text-xs text-[#787774] dark:text-[#9b9a97]">
+          {year}년 {month}월에 해당하는 정산 항목이 없습니다.
+          <br />
+          [기준정보 관리]에서 월정산 항목을 추가해 주세요.
+        </div>
+      ) : (
+        <div className="overflow-x-auto flex-1">
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[#787774] dark:text-[#9b9a97] font-medium">
+                <th className="py-2 pl-4 pr-2 text-left w-20">구분</th>
+                <th className="py-2 px-2 text-left">항목명</th>
+                <th className="py-2 px-2 text-center w-14">부호</th>
+                <th className="py-2 px-2 text-right w-32">금액 (원)</th>
+                <th className="py-2 pl-2 pr-4 text-right w-32">세부</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#efefec] dark:divide-[#2b2b2b]">
+              {rows.map((row) => {
+                const groupLabel = resolveCodeName(
+                  codeDetails,
+                  'MOBILE_GROUP',
+                  row.mobileGroupCode,
+                  row.mobileGroupCode,
+                );
+                const detailCount = row.itemCode
+                  ? (calcDetailsMap[row.itemCode]?.length ?? 0)
+                  : 0;
+                const isFixedPopup = row.calcTypeCode === 'FIXED_POPUP';
+                return (
+                  <tr key={row.rowKey} className="hover:bg-[#fafaf8] dark:hover:bg-[#252525]">
+                    <td className="py-2 pl-4 pr-2">
+                      <span className="inline-block px-1.5 py-0.5 rounded bg-[#f1f1ef] dark:bg-[#2d2d2d] text-[#5a5854] dark:text-[#b8b8b5] text-[10px] font-medium whitespace-nowrap">
+                        {groupLabel}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 font-medium text-[#37352f] dark:text-[#e6e6e4]">
+                      {row.itemName}
+                    </td>
+                    <td className="py-2 px-2 text-center">
+                      <span
+                        className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
+                          row.signCode === 'IN'
+                            ? 'bg-[#e7f3ef] text-[#2b6f47] dark:bg-[#1f352b] dark:text-[#57c283]'
+                            : 'bg-[#f1f1ef] text-[#6b6964] dark:bg-[#2e2e2e] dark:text-[#a8a7a3]'
+                        }`}
+                      >
+                        {row.signCode === 'IN' ? '+입금' : '-공제'}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label={`${row.ownerName} ${row.itemName} 금액`}
+                        value={row.amount === 0 ? '' : formatNumber(row.amount)}
+                        placeholder="0"
+                        onChange={(e) => handleAmountChange(row.rowKey, parseDigits(e.target.value))}
+                        className="w-full px-2 py-1 rounded border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-right tabular-nums text-xs outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
+                      />
+                    </td>
+                    <td className="py-2 pl-2 pr-4 text-right">
+                      {row.itemCode ? (
+                        <button
+                          type="button"
+                          onClick={() => setModalRowKey(row.rowKey)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#e3e3e0] dark:border-[#383838] bg-[#f7f7f5] dark:bg-[#2b2b2b] hover:bg-[#efefec] dark:hover:bg-[#333333] text-[11px] font-medium text-[#37352f] dark:text-[#e6e6e4] whitespace-nowrap cursor-pointer"
+                        >
+                          <Calculator className="w-3 h-3 opacity-70" />
+                          <span>{isFixedPopup ? '고정지출 계산기' : '계산기'}</span>
+                          {detailCount > 0 && (
+                            <span className="text-[10px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
+                              ({detailCount})
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        <span
+                          className="text-[10px] text-[#a09f9b]"
+                          title="기준정보 항목 코드와 연결되지 않은 기존 데이터입니다."
+                        >
+                          미연결
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="px-4 py-3 border-t border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#f7f7f5] dark:bg-[#262626] space-y-1 text-xs tabular-nums">
+        <div className="flex justify-between text-[#787774] dark:text-[#9b9a97]">
+          <span>입금 합계 / 공제 합계</span>
+          <span>
+            +{formatNumber(totals.totalIn)} / -{formatNumber(totals.totalOut)}
+          </span>
+        </div>
+        <div className="flex justify-between font-bold text-[#37352f] dark:text-white text-[13px]">
+          <span>공동통장 보낼 돈</span>
+          <span>{formatKrw(totals.remaining)}</span>
+        </div>
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="p-4 md:p-6 space-y-5 text-[#37352f] dark:text-[#e6e6e4]">
+      {/* 상단 헤더 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">월정산</h1>
+            <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
+              공동통장 입금 전 상민·은지 월 정산을 입력하면 모바일 통계(읽기 전용)에 즉시 반영됩니다.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
+            <button
+              type="button"
+              aria-label="이전 달"
+              onClick={onPrevMonth}
+              className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-2 text-xs font-semibold tabular-nums whitespace-nowrap">
+              {year}년 {month}월
+            </span>
+            <button
+              type="button"
+              aria-label="다음 달"
+              onClick={onNextMonth}
+              className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || copyingPrev}
+            onClick={() => void handleCopyPrevMonth()}
+            className="px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Copy className="w-3.5 h-3.5 opacity-75" />
+            {copyingPrev ? '불러오는 중...' : '전월 전체 불러오기'}
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadMonthData()}
+            className="px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${loading ? 'animate-spin' : ''}`} />
+            새로고침
+          </button>
+          <button
+            type="button"
+            disabled={saving || loading}
+            onClick={() => void handleSave()}
+            className="px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            {dirty && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-[#f59f00]"
+                aria-label="저장되지 않은 변경 사항"
+              />
+            )}
+            <Save className="w-3.5 h-3.5" />
+            {saving ? '저장 중...' : '저장'}
+          </button>
+        </div>
+      </div>
+
+      {loadError && (
+        <div className="rounded-md border border-[#f5c2c0] bg-[#fff5f5] dark:bg-[#2f1d1d] dark:border-[#5e2a2a] px-4 py-3 text-xs text-[#c92a2a] dark:text-[#ff8787]">
+          {loadError}
+        </div>
+      )}
+
+      {loading && draftRows.length === 0 ? (
+        <div className="py-16 text-center text-xs text-[#787774] dark:text-[#9b9a97]">
+          {year}년 {month}월 월정산 데이터를 불러오는 중입니다...
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {renderOwnerCard('상민 월정산', sangminRows, sangminTotals)}
+            {renderOwnerCard('은지 월정산', eunjiRows, eunjiTotals)}
+          </div>
+
+          <div className="rounded-lg border border-[#e3e3e0] dark:border-[#333333] bg-[#f7f7f5] dark:bg-[#202020] px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-[#5a5854] dark:text-[#b8b8b5]">
+              <strong className="text-[#37352f] dark:text-white">부부 합계 공동 입금 예정액</strong>
+              <span className="ml-2 text-[#787774] dark:text-[#9b9a97] tabular-nums">
+                (상민 {formatKrw(sangminTotals.remaining)} + 은지 {formatKrw(eunjiTotals.remaining)})
+              </span>
+            </div>
+            <span className="text-lg font-bold tabular-nums text-[#37352f] dark:text-white">
+              {formatKrw(combinedRemaining)}
+            </span>
+          </div>
+        </>
+      )}
+
+      {activeModalRow && activeModalRow.itemCode && (
+        <PlanCalcModal
+          open={Boolean(activeModalRow)}
+          year={year}
+          month={month}
+          ownerName={activeModalRow.ownerName}
+          itemName={activeModalRow.itemName}
+          calcTypeCode={activeModalRow.calcTypeCode}
+          initialDetails={calcDetailsMap[activeModalRow.itemCode] ?? []}
+          fixedCatCodes={fixedCatCodes}
+          fixedMasterDefaults={activeModalDefaults}
+          onLoadPrevDetails={async () => {
+            const prev = getPreviousYearMonth(year, month);
+            const prevDetails = await repository.getPlanCalcDetails(
+              prev.year,
+              prev.month,
+              activeModalRow.itemCode!,
+            );
+            return prevDetails.map((d) => ({
+              subItemName: d.subItemName,
+              categoryCode: d.categoryCode,
+              amount: d.amount,
+              sortOrder: d.sortOrder,
+              memo: d.memo,
+            }));
+          }}
+          onClose={() => setModalRowKey(null)}
+          onApply={handleApplyCalc}
+        />
+      )}
+    </div>
+  );
+}

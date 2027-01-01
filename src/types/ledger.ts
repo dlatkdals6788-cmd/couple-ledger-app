@@ -71,6 +71,16 @@ export interface PcMonthlyPlanItem {
   label: string;
   /** 입금(+), 공제(-) */
   amount: number;
+  /** TB_PLAN_ITEM_MST 항목 코드 (Supabase 연동 시) */
+  itemCode?: string;
+  /** 모바일 통계 노출 그룹 코드 (MOBILE_GROUP) */
+  mobileGroupCode?: string;
+  /** 모바일 통계 노출 그룹 표시명 */
+  mobileGroupName?: string;
+  /** 모바일 통계 그룹 정렬 순서 */
+  mobileGroupSortOrder?: number;
+  /** 계산기 유형 코드 (NONE / ITEM_SUM / FIXED_POPUP) */
+  calcTypeCode?: string;
 }
 
 export interface PcMonthlySettlementPlan {

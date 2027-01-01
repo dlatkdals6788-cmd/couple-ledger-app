@@ -4,6 +4,7 @@ import {
   calculatePcPlanTotals,
   calculateStatsAggregation,
 } from '../domain/calculations';
+import { groupMobilePlanItems } from '../domain/planUtils';
 import type {
   CodeMasterItem,
   JournalEntry,
@@ -196,8 +197,7 @@ export function StatsPage({
             <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] px-4 py-3 flex items-center gap-2 text-xs text-[#636366] dark:text-[#98989d] shadow-2xs">
               <Lock className="w-4 h-4 text-[#8e8e93] shrink-0" />
               <span>
-                이 화면(B3~N16)은 PC Google 시트에서 매월 입력한 공동통장 입금 전 정산표를
-                읽기 전용으로 조회합니다.
+                PC [월정산] 화면에서 관리하는 공동통장 입금 전 정산표를 읽기 전용으로 조회합니다.
               </span>
             </div>
 
@@ -215,48 +215,94 @@ export function StatsPage({
                         ['상민 월 정산', matchedPlan.sangmin, totals.sangminRemaining],
                         ['은지 월 정산', matchedPlan.eunji, totals.eunjiRemaining],
                       ] as const
-                    ).map(([title, items, remaining]) => (
-                      <div
-                        key={title}
-                        className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs"
-                      >
-                        <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
-                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
-                          <span className="text-[#8e8e93] dark:text-[#98989d] font-normal">
-                            PC 시트 원본
-                          </span>
-                        </div>
-                        <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
-                          {items.map((item) => (
-                            <div
-                              key={item.label}
-                              className="px-4 py-2.5 flex justify-between items-center"
-                            >
-                              <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                                {item.label}
-                              </span>
-                              <span
-                                className={`tabular-nums font-medium ${
-                                  item.amount >= 0
-                                    ? 'text-[#007aff] dark:text-[#409cff]'
-                                    : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                }`}
-                              >
-                                {formatNumber(item.amount)}
-                              </span>
+                    ).map(([title, items, remaining]) => {
+                      const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
+                      const groups = hasGroups ? groupMobilePlanItems(items) : [];
+                      return (
+                        <div
+                          key={title}
+                          className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs"
+                        >
+                          <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
+                            <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
+                            <span className="text-[#8e8e93] dark:text-[#98989d] font-normal">
+                              PC 관리 · 읽기 전용
+                            </span>
+                          </div>
+                          {hasGroups ? (
+                            <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+                              {groups.map((grp) => (
+                                <div key={grp.groupCode}>
+                                  <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
+                                    <span>{grp.groupName}</span>
+                                    <span
+                                      className={`tabular-nums ${
+                                        grp.subtotal >= 0
+                                          ? 'text-[#007aff] dark:text-[#409cff]'
+                                          : 'text-[#636366] dark:text-[#aeaeb2]'
+                                      }`}
+                                    >
+                                      {formatNumber(grp.subtotal)}
+                                    </span>
+                                  </div>
+                                  <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
+                                    {grp.items.map((item, idx) => (
+                                      <div
+                                        key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
+                                        className="px-4 py-2 flex justify-between items-center"
+                                      >
+                                        <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
+                                          {item.label}
+                                        </span>
+                                        <span
+                                          className={`tabular-nums font-medium ${
+                                            item.amount >= 0
+                                              ? 'text-[#007aff] dark:text-[#409cff]'
+                                              : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                          }`}
+                                        >
+                                          {formatNumber(item.amount)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          ) : (
+                            <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+                              {items.map((item) => (
+                                <div
+                                  key={item.label}
+                                  className="px-4 py-2.5 flex justify-between items-center"
+                                >
+                                  <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                                    {item.label}
+                                  </span>
+                                  <span
+                                    className={`tabular-nums font-medium ${
+                                      item.amount >= 0
+                                        ? 'text-[#007aff] dark:text-[#409cff]'
+                                        : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                    }`}
+                                  >
+                                    {formatNumber(item.amount)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold">
+                            <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                              공동통장 보낼 돈
+                            </span>
+                            <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
+                              {formatKrw(remaining)}
+                            </span>
+                          </div>
                         </div>
-                        <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold">
-                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                            공동통장 보낼 돈
-                          </span>
-                          <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
-                            {formatKrw(remaining)}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border-2 border-[#007aff] dark:border-[#0a84ff] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs">
                       <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">

@@ -42,16 +42,65 @@ function createMockClient() {
       },
     ],
     tb_plan_mon_info: [
-      { plan_yr: 2027, plan_mm: 1, owner_nm: '상민', item_nm: '월급', sign_cd: 'IN', plan_amt: 3000000, sort_no: 1 },
-      { plan_yr: 2027, plan_mm: 1, owner_nm: '상민', item_nm: '대출', sign_cd: 'OUT', plan_amt: 500000, sort_no: 2 },
-      { plan_yr: 2027, plan_mm: 1, owner_nm: '은지', item_nm: '월급', sign_cd: 'IN', plan_amt: 2500000, sort_no: 1 },
+      { plan_yr: 2027, plan_mm: 1, owner_nm: '상민', item_nm: '월급', sign_cd: 'IN', plan_amt: 3000000, sort_no: 1, item_cd: 'SM_SAL' },
+      { plan_yr: 2027, plan_mm: 1, owner_nm: '상민', item_nm: '대출', sign_cd: 'OUT', plan_amt: 500000, sort_no: 2, item_cd: 'SM_LOAN' },
+      { plan_yr: 2027, plan_mm: 1, owner_nm: '은지', item_nm: '월급', sign_cd: 'IN', plan_amt: 2500000, sort_no: 1, item_cd: 'EJ_SAL' },
     ],
+    vw_mob_plan_info: [
+      {
+        plan_yr: 2027,
+        plan_mm: 1,
+        owner_nm: '상민',
+        item_cd: 'SM_LOAN',
+        item_nm: '대출',
+        sign_cd: 'OUT',
+        plan_amt: 500000,
+        mob_grp_cd: 'FIXED',
+        mob_grp_nm: '고정지출',
+        mob_grp_sort_no: 2,
+        mob_disp_yn: 'Y',
+        calc_type_cd: 'FIXED_POPUP',
+        item_sort_no: 2,
+      },
+      {
+        plan_yr: 2027,
+        plan_mm: 1,
+        owner_nm: '상민',
+        item_cd: 'SM_SAL',
+        item_nm: '월급',
+        sign_cd: 'IN',
+        plan_amt: 3000000,
+        mob_grp_cd: 'INCOME',
+        mob_grp_nm: '수입',
+        mob_grp_sort_no: 1,
+        mob_disp_yn: 'Y',
+        calc_type_cd: 'NONE',
+        item_sort_no: 1,
+      },
+      {
+        plan_yr: 2027,
+        plan_mm: 1,
+        owner_nm: '은지',
+        item_cd: 'EJ_SAL',
+        item_nm: '월급',
+        sign_cd: 'IN',
+        plan_amt: 2500000,
+        mob_grp_cd: 'INCOME',
+        mob_grp_nm: '수입',
+        mob_grp_sort_no: 1,
+        mob_disp_yn: 'Y',
+        calc_type_cd: 'NONE',
+        item_sort_no: 1,
+      },
+    ],
+    tb_plan_calc_dtl: [],
   };
 
   function makeQuery(tableName: string) {
     let rows = [...(tables[tableName] ?? [])];
     const filters: Array<[string, unknown]> = [];
     let pendingUpdate: Record<string, unknown> | null = null;
+    let pendingDelete = false;
     let isSingle = false;
 
     const applyFilters = (list: Array<Record<string, unknown>>) =>
@@ -80,7 +129,18 @@ function createMockClient() {
         pendingUpdate = patch;
         return builder;
       },
+      delete: () => {
+        pendingDelete = true;
+        return builder;
+      },
       then: (resolve: (val: unknown) => void) => {
+        if (pendingDelete) {
+          tables[tableName] = (tables[tableName] ?? []).filter(
+            (row) => !filters.every(([k, v]) => row[k] === v),
+          );
+          resolve({ error: null });
+          return;
+        }
         if (pendingUpdate) {
           for (const row of tables[tableName]) {
             if (filters.every(([k, v]) => row[k] === v)) {
@@ -131,8 +191,24 @@ describe('SupabaseRepository 표준 테이블(_MST/_DTL/_INFO) 매핑 및 CRUD �
     expect(snapshot.entries).toHaveLength(1);
     expect(snapshot.entries[0].desc).toBe('월급 샘플');
     expect(snapshot.pcMonthlyPlans[0].sangmin).toEqual([
-      { label: '월급', amount: 3000000 },
-      { label: '대출', amount: -500000 },
+      {
+        label: '월급',
+        amount: 3000000,
+        itemCode: 'SM_SAL',
+        mobileGroupCode: 'INCOME',
+        mobileGroupName: '수입',
+        mobileGroupSortOrder: 1,
+        calcTypeCode: 'NONE',
+      },
+      {
+        label: '대출',
+        amount: -500000,
+        itemCode: 'SM_LOAN',
+        mobileGroupCode: 'FIXED',
+        mobileGroupName: '고정지출',
+        mobileGroupSortOrder: 2,
+        calcTypeCode: 'FIXED_POPUP',
+      },
     ]);
   });
 
@@ -224,5 +300,50 @@ describe('SupabaseRepository 표준 테이블(_MST/_DTL/_INFO) 매핑 및 CRUD �
     });
     expect(tables.tb_jrnl_info.some((r) => r.jrnl_id === 'imp-zero')).toBe(false);
     expect(tables.tb_jrnl_info.some((r) => r.jrnl_id === 'imp-1')).toBe(true);
+  });
+
+  it('saveMonthlyPlan: (ownerName, itemName) 중복을 제거하고 해당 연월을 교체 저장한다', async () => {
+    const { client } = createMockClient();
+    const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
+
+    await repo.saveMonthlyPlan(2027, 1, [
+      { ownerName: '상민', itemName: '월급', itemCode: 'SM_SAL', signCode: 'IN', amount: 3100000, sortOrder: 1 },
+      { ownerName: '상민', itemName: '월급', itemCode: 'SM_SAL', signCode: 'IN', amount: 3200000, sortOrder: 1 },
+      { ownerName: '은지', itemName: '고정지출', itemCode: 'EJ_FIXED', signCode: 'OUT', amount: -100, sortOrder: 1 },
+    ]);
+
+    const rows = await repo.getMonthlyPlanRows(2027, 1);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.item_nm === '월급')?.plan_amt).toBe(3200000);
+    expect(rows.find((r) => r.item_nm === '고정지출')?.plan_amt).toBe(0);
+  });
+
+  it('savePlanCalcDetails / getPlanCalcDetails: 빈 항목을 제외하고 순서를 재부여해 저장·조회한다', async () => {
+    const { client } = createMockClient();
+    const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
+
+    await repo.savePlanCalcDetails(2027, 2, 'EJ_FIXED', [
+      { subItemName: '통신비', categoryCode: 'TELECOM', amount: 55000, sortOrder: 1, memo: '알뜰폰' },
+      { subItemName: '   ', categoryCode: 'ETC', amount: 99999, sortOrder: 2, memo: '무시됨' },
+      { subItemName: '보험료', categoryCode: 'INSURANCE', amount: 120000, sortOrder: 3, memo: '' },
+    ]);
+
+    const loaded = await repo.getPlanCalcDetails(2027, 2, 'EJ_FIXED');
+    expect(loaded).toHaveLength(2);
+    expect(loaded[0]).toMatchObject({
+      year: 2027,
+      month: 2,
+      planItemCode: 'EJ_FIXED',
+      subItemName: '통신비',
+      categoryCode: 'TELECOM',
+      amount: 55000,
+      sortOrder: 1,
+      memo: '알뜰폰',
+    });
+    expect(loaded[1]).toMatchObject({
+      subItemName: '보험료',
+      amount: 120000,
+      sortOrder: 2,
+    });
   });
 });

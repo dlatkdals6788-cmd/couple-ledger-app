@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, CalendarDays, Database, Plus, RefreshCw, Settings, Tags, Wallet } from 'lucide-react';
+import {
+  BarChart3,
+  Calculator,
+  CalendarDays,
+  Database,
+  Plus,
+  RefreshCw,
+  Settings,
+  Tags,
+  Wallet,
+} from 'lucide-react';
 import { DayDetailSheet } from './components/DayDetailSheet';
 import { EntryModal } from './components/EntryModal';
 import { parseAndValidateBackupJson } from './domain/backup';
@@ -8,6 +18,7 @@ import { AssetsPage } from './pages/AssetsPage';
 import { CodeManagePage } from './pages/CodeManagePage';
 import { LedgerCalendarPage } from './pages/LedgerCalendarPage';
 import { MasterDataPage } from './pages/MasterDataPage';
+import { MonthlyPlanPage } from './pages/MonthlyPlanPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StatsPage } from './pages/StatsPage';
 import { GoogleSheetsRepository } from './repositories/GoogleSheetsRepository';
@@ -59,7 +70,7 @@ import {
   type ThemeMode,
 } from './utils/theme';
 
-type AppTab = 'ledger' | 'assets' | 'stats' | 'settings' | 'master' | 'codes';
+type AppTab = 'ledger' | 'assets' | 'stats' | 'plan' | 'settings' | 'master' | 'codes';
 
 const localRepository = new LocalStorageRepository();
 
@@ -928,11 +939,13 @@ export default function App() {
         ? '자산'
         : activeTab === 'stats'
           ? '통계'
-          : activeTab === 'master'
-            ? '기준정보'
-            : activeTab === 'codes'
-              ? '코드관리'
-              : '설정';
+          : activeTab === 'plan'
+            ? '월정산'
+            : activeTab === 'master'
+              ? '기준정보'
+              : activeTab === 'codes'
+                ? '코드관리'
+                : '설정';
 
   return (
     <div className="min-h-[100dvh] pt-[var(--ios-top-edge,0px)] md:pt-0 md:h-[100dvh] md:overflow-hidden bg-[#f2f2f7] dark:bg-black md:bg-white md:dark:bg-[#191919] text-[#1c1c1e] dark:text-[#f2f2f7] flex flex-col md:flex-row">
@@ -1000,6 +1013,23 @@ export default function App() {
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('plan');
+                setDaySheetOpen(false);
+                scrollToTop();
+              }}
+              className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
+                activeTab === 'plan'
+                  ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
+                  : 'text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2a2a2a] font-medium'
+              }`}
+            >
+              <Calculator className="w-4 h-4 opacity-75" strokeWidth={1.75} />
+              <span>월정산</span>
+            </button>
 
             <div className="pt-4 pb-1 px-2 text-[11px] font-medium text-[#787774] dark:text-[#9b9a97]">
               관리 (PC 전용)
@@ -1132,8 +1162,10 @@ export default function App() {
 
         <main
           ref={mainScrollRef}
-          className={`flex-1 flex flex-col md:block md:min-h-0 w-full mx-auto bg-[#f2f2f7] dark:bg-black md:overflow-y-auto md:pb-8 ${
-            activeTab === 'master' || activeTab === 'codes' ? 'max-w-6xl' : 'max-w-2xl'
+          className={`flex-1 flex flex-col md:block md:min-h-0 w-full mx-auto md:overflow-y-auto md:pb-8 ${
+            activeTab === 'plan' || activeTab === 'master' || activeTab === 'codes'
+              ? 'max-w-6xl bg-[#f2f2f7] dark:bg-black md:bg-white md:dark:bg-[#191919]'
+              : 'max-w-2xl bg-[#f2f2f7] dark:bg-black'
           }`}
         >
           {activeTab === 'ledger' && (
@@ -1179,6 +1211,24 @@ export default function App() {
               pcPlans={pcPlans}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
+            />
+          )}
+
+          {activeTab === 'plan' && (
+            <MonthlyPlanPage
+              repository={
+                isSupabaseConnected && activeRepository instanceof SupabaseRepository
+                  ? activeRepository
+                  : null
+              }
+              year={year}
+              month={month}
+              onPrevMonth={handlePrevMonth}
+              onNextMonth={handleNextMonth}
+              onRefreshLedger={async () => {
+                await loadFromRepository(activeRepository, false, { silent: true });
+              }}
+              onNotify={showToast}
             />
           )}
 

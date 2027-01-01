@@ -15,6 +15,7 @@ import type {
   CodeDetailItem,
   CodeGroupItem,
   FixedExpenseItem,
+  PlanCalcDetail,
   PlanItemMaster,
 } from '../types/master';
 import type { LedgerRepository } from './LedgerRepository';
@@ -69,6 +70,22 @@ export interface TbPlanMonInfoRow {
   plan_amt: number | string;
   sort_no: number;
   item_cd?: string | null;
+}
+
+export interface VwMobPlanInfoRow {
+  plan_yr: number;
+  plan_mm: number;
+  owner_nm: '상민' | '은지';
+  item_cd?: string | null;
+  item_nm: string;
+  sign_cd: 'IN' | 'OUT';
+  plan_amt: number | string;
+  mob_grp_cd?: string | null;
+  mob_grp_nm?: string | null;
+  mob_grp_sort_no?: number | string | null;
+  mob_disp_yn?: string | null;
+  calc_type_cd?: string | null;
+  item_sort_no?: number | string | null;
 }
 
 function makeUniqueId(prefix: string): string {
@@ -184,6 +201,50 @@ function mapPlanMonRows(rows: readonly TbPlanMonInfoRow[]): PcMonthlySettlementP
     const raw = Math.abs(Number(r.plan_amt) || 0);
     const signed = r.sign_cd === 'IN' ? raw : -raw;
     const item: PcMonthlyPlanItem = { label: r.item_nm, amount: signed };
+    if (r.owner_nm === '상민') {
+      target.sangmin.push(item);
+    } else {
+      target.eunji.push(item);
+    }
+  }
+
+  return Array.from(bucket.values());
+}
+
+function mapVwMobPlanRows(rows: readonly VwMobPlanInfoRow[]): PcMonthlySettlementPlan[] {
+  const bucket = new Map<
+    string,
+    { year: number; month: number; sangmin: PcMonthlyPlanItem[]; eunji: PcMonthlyPlanItem[] }
+  >();
+  const sorted = [...rows].sort(
+    (a, b) =>
+      Number(a.plan_yr) - Number(b.plan_yr) ||
+      Number(a.plan_mm) - Number(b.plan_mm) ||
+      (Number(a.mob_grp_sort_no) || 999) - (Number(b.mob_grp_sort_no) || 999) ||
+      (Number(a.item_sort_no) || 999) - (Number(b.item_sort_no) || 999),
+  );
+
+  for (const r of sorted) {
+    const key = `${r.plan_yr}-${r.plan_mm}`;
+    let target = bucket.get(key);
+    if (!target) {
+      target = { year: Number(r.plan_yr), month: Number(r.plan_mm), sangmin: [], eunji: [] };
+      bucket.set(key, target);
+    }
+    const raw = Math.abs(Number(r.plan_amt) || 0);
+    const signed = r.sign_cd === 'IN' ? raw : -raw;
+    const item: PcMonthlyPlanItem = {
+      label: r.item_nm,
+      amount: signed,
+      itemCode: r.item_cd ?? undefined,
+      mobileGroupCode: r.mob_grp_cd ?? undefined,
+      mobileGroupName: r.mob_grp_nm ?? undefined,
+      mobileGroupSortOrder:
+        r.mob_grp_sort_no !== null && r.mob_grp_sort_no !== undefined
+          ? Number(r.mob_grp_sort_no)
+          : undefined,
+      calcTypeCode: r.calc_type_cd ?? undefined,
+    };
     if (r.owner_nm === '상민') {
       target.sangmin.push(item);
     } else {
@@ -310,8 +371,25 @@ export class SupabaseRepository implements LedgerRepository {
 
   async getPcMonthlyPlans(): Promise<PcMonthlySettlementPlan[]> {
     const { data, error } = await this.client
+      .from('vw_mob_plan_info')
+      .select(
+        'plan_yr, plan_mm, owner_nm, item_cd, item_nm, sign_cd, plan_amt, mob_grp_cd, mob_grp_nm, mob_grp_sort_no, mob_disp_yn, calc_type_cd, item_sort_no',
+      )
+      .order('plan_yr', { ascending: true })
+      .order('plan_mm', { ascending: true })
+      .order('mob_grp_sort_no', { ascending: true })
+      .order('item_sort_no', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return mapVwMobPlanRows((data ?? []) as VwMobPlanInfoRow[]);
+  }
+
+  /**
+   * 백업 전용: 모바일 비노출(MOB_DISP_YN='N') 항목까지 포함한 월정산 원본 전체 조회
+   */
+  async getAllRawMonthlyPlans(): Promise<PcMonthlySettlementPlan[]> {
+    const { data, error } = await this.client
       .from('tb_plan_mon_info')
-      .select('plan_yr, plan_mm, owner_nm, item_nm, sign_cd, plan_amt, sort_no')
+      .select('plan_yr, plan_mm, owner_nm, item_nm, sign_cd, plan_amt, sort_no, item_cd')
       .order('plan_yr', { ascending: true })
       .order('plan_mm', { ascending: true })
       .order('sort_no', { ascending: true });
@@ -440,13 +518,17 @@ export class SupabaseRepository implements LedgerRepository {
   }
 
   async exportBackup(): Promise<LedgerBackupPayload> {
-    const snapshot = await this.loadAllSnapshot();
+    const [entries, pcMonthlyPlans, openingBalances] = await Promise.all([
+      this.getEntries(),
+      this.getAllRawMonthlyPlans(),
+      this.getOpeningBalances(),
+    ]);
     return {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),
-      entries: snapshot.entries,
-      pcMonthlyPlans: snapshot.pcMonthlyPlans,
-      openingBalances: snapshot.openingBalances,
+      entries,
+      pcMonthlyPlans,
+      openingBalances,
     };
   }
 
@@ -878,5 +960,136 @@ export class SupabaseRepository implements LedgerRepository {
   async deleteFixedExpenseItem(id: number): Promise<void> {
     const { error } = await this.client.from('tb_fixed_exp_mst').delete().eq('fixed_id', id);
     if (error) throw translateSupabaseError(error);
+  }
+
+  // --------------------------------------------------------------------------
+  // PC 월정산 및 계산기 세부 내역 (TB_PLAN_MON_INFO / TB_PLAN_CALC_DTL)
+  // --------------------------------------------------------------------------
+  async getMonthlyPlanRows(year: number, month: number): Promise<TbPlanMonInfoRow[]> {
+    const { data, error } = await this.client
+      .from('tb_plan_mon_info')
+      .select('plan_yr, plan_mm, owner_nm, item_nm, sign_cd, plan_amt, sort_no, item_cd')
+      .eq('plan_yr', year)
+      .eq('plan_mm', month)
+      .order('owner_nm', { ascending: true })
+      .order('sort_no', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return (data ?? []) as TbPlanMonInfoRow[];
+  }
+
+  async saveMonthlyPlan(
+    year: number,
+    month: number,
+    rows: readonly {
+      ownerName: '상민' | '은지';
+      itemName: string;
+      itemCode?: string | null;
+      signCode: 'IN' | 'OUT';
+      amount: number;
+      sortOrder: number;
+    }[],
+  ): Promise<void> {
+    // UNIQUE(plan_yr, plan_mm, owner_nm, item_nm) 제약에 맞춰 중복 제거 후 월 단위 교체
+    const dedupMap = new Map<string, TbPlanMonInfoRow>();
+    for (const r of rows) {
+      const cleanName = r.itemName.trim();
+      if (!cleanName) continue;
+      const key = `${r.ownerName}::${cleanName}`;
+      dedupMap.set(key, {
+        plan_yr: year,
+        plan_mm: month,
+        owner_nm: r.ownerName,
+        item_nm: cleanName,
+        item_cd: r.itemCode?.trim() || null,
+        sign_cd: r.signCode,
+        plan_amt: Math.max(0, Math.round(Number(r.amount) || 0)),
+        sort_no: Number(r.sortOrder) || 1,
+      });
+    }
+
+    const { error: delErr } = await this.client
+      .from('tb_plan_mon_info')
+      .delete()
+      .eq('plan_yr', year)
+      .eq('plan_mm', month);
+    if (delErr) throw translateSupabaseError(delErr);
+
+    const payload = Array.from(dedupMap.values());
+    if (payload.length > 0) {
+      const { error: insErr } = await this.client.from('tb_plan_mon_info').insert(payload);
+      if (insErr) throw translateSupabaseError(insErr);
+    }
+  }
+
+  async getPlanCalcDetails(
+    year: number,
+    month: number,
+    planItemCode?: string,
+  ): Promise<PlanCalcDetail[]> {
+    let query = this.client
+      .from('tb_plan_calc_dtl')
+      .select('calc_dtl_id, plan_yr, plan_mm, item_cd, sub_item_nm, cat_cd, dtl_amt, sort_no, memo_txt')
+      .eq('plan_yr', year)
+      .eq('plan_mm', month);
+    if (planItemCode) {
+      query = query.eq('item_cd', planItemCode);
+    }
+    const { data, error } = await query
+      .order('item_cd', { ascending: true })
+      .order('sort_no', { ascending: true })
+      .order('calc_dtl_id', { ascending: true });
+    if (error) throw translateSupabaseError(error);
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+      id: r.calc_dtl_id !== undefined ? Number(r.calc_dtl_id) : undefined,
+      year: Number(r.plan_yr),
+      month: Number(r.plan_mm),
+      planItemCode: String(r.item_cd ?? ''),
+      subItemName: String(r.sub_item_nm ?? ''),
+      categoryCode: String(r.cat_cd ?? 'ETC'),
+      amount: Number(r.dtl_amt) || 0,
+      sortOrder: Number(r.sort_no) || 1,
+      memo: String(r.memo_txt ?? ''),
+    }));
+  }
+
+  async savePlanCalcDetails(
+    year: number,
+    month: number,
+    planItemCode: string,
+    details: readonly Omit<PlanCalcDetail, 'id' | 'year' | 'month' | 'planItemCode'>[],
+  ): Promise<void> {
+    const cleanItemCode = planItemCode.trim();
+    if (!cleanItemCode) {
+      throw new Error('월정산 항목 코드가 필요합니다.');
+    }
+
+    const { error: delErr } = await this.client
+      .from('tb_plan_calc_dtl')
+      .delete()
+      .eq('plan_yr', year)
+      .eq('plan_mm', month)
+      .eq('item_cd', cleanItemCode);
+    if (delErr) throw translateSupabaseError(delErr);
+
+    const payload = details
+      .map((d) => ({
+        plan_yr: year,
+        plan_mm: month,
+        item_cd: cleanItemCode,
+        sub_item_nm: d.subItemName.trim(),
+        cat_cd: d.categoryCode.trim() || 'ETC',
+        dtl_amt: Math.max(0, Math.round(Number(d.amount) || 0)),
+        memo_txt: (d.memo ?? '').trim(),
+      }))
+      .filter((d) => d.sub_item_nm.length > 0)
+      .map((d, idx) => ({
+        ...d,
+        sort_no: idx + 1,
+      }));
+
+    if (payload.length > 0) {
+      const { error: insErr } = await this.client.from('tb_plan_calc_dtl').insert(payload);
+      if (insErr) throw translateSupabaseError(insErr);
+    }
   }
 }
