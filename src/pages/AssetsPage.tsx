@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import {
   calculateAccountBalanceUpTo,
   calculateAccountMonthlySummary,
@@ -232,148 +233,180 @@ export function AssetsPage({
     const netVal = kpiData.inVal - kpiData.outVal;
 
     return (
-      <div className="h-full flex bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
-        {/* 좌측: 통장 선택 패널 */}
-        <aside className="w-72 shrink-0 border-r border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex flex-col overflow-hidden">
-          <div className="px-4 py-4 border-b border-[#e8e8e5] dark:border-[#2f2f2f] shrink-0">
-            <div className="text-[11px] font-medium text-[#787774] dark:text-[#9b9a97]">
-              전체 자산 ({currentYear}년 {currentMonth}월 기준)
-            </div>
-            <div className="text-xl font-bold tabular-nums text-[#37352f] dark:text-white mt-0.5">
-              {formatKrw(totalBalance)}
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
-            {groupNames.map((groupName) => {
-              const items = activeAccounts.filter((i) => i.account.group === groupName);
-              const groupSum = items.reduce((s, i) => s + i.balance, 0);
-
-              return (
-                <section key={groupName} className="space-y-1">
-                  <div className="px-2 flex items-center justify-between text-[11px] font-semibold text-[#787774] dark:text-[#9b9a97]">
-                    <span>{groupName}</span>
-                    <span className="tabular-nums">{formatNumber(groupSum)}</span>
-                  </div>
-                  <div className="space-y-0.5">
-                    {items.map(({ account: acc, balance }) => {
-                      const active = effectiveCode === acc.code;
-                      return (
-                        <button
-                          key={acc.code}
-                          type="button"
-                          onClick={() => onSelectAccount(acc.code)}
-                          className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition ${
-                            active
-                              ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white'
-                              : 'hover:bg-[#efefec] dark:hover:bg-[#262626] text-[#37352f] dark:text-[#d8d8d5]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="inline-flex items-center justify-center min-w-[22px] h-5 px-1 rounded bg-white/80 dark:bg-[#3a3a3a] border border-[#e3e3e0] dark:border-[#444] font-mono text-[11px] font-semibold text-[#5a5854] dark:text-[#d1d1ce] shrink-0">
-                              {acc.code}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-semibold truncate leading-tight">
-                                {acc.name}
-                              </div>
-                              {acc.memo && (
-                                <div className="text-[11px] text-[#787774] dark:text-[#9b9a97] truncate leading-tight mt-0.5">
-                                  {acc.memo}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                          <span className="text-xs font-bold tabular-nums shrink-0">
-                            {formatNumber(balance)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-          </div>
-        </aside>
-
-        {/* 우측: 선택 통장 상세 원장 워크스페이스 */}
-        {!effectiveCode ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-[#787774] dark:text-[#9b9a97]">
-            왼쪽에서 조회할 통장을 선택해 주세요.
-          </div>
-        ) : (
-          <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
-            {/* 상단 헤더 */}
-            <header className="px-6 py-4 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex items-center justify-center min-w-[28px] h-7 px-1.5 rounded-md bg-[#f1f1ef] dark:bg-[#2f2f2f] border border-[#e3e3e0] dark:border-[#3c3c3c] font-mono text-xs font-bold text-[#5a5854] dark:text-[#e6e6e4] shrink-0">
-                  {effectiveCode}
+      <div className="h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
+        {/* 상단 노션 헤더 (전 화면 동일 높이 96px) */}
+        <PcWorkspaceHeader
+          title="자산"
+          left={
+            detailTab !== 'yearly' ? (
+              <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
+                <button
+                  type="button"
+                  aria-label="이전 기간"
+                  onClick={() => {
+                    if (detailTab === 'monthly') {
+                      setDetailYear((y) => y - 1);
+                    } else if (detailMonth === 1) {
+                      setDetailYear((y) => y - 1);
+                      setDetailMonth(12);
+                    } else {
+                      setDetailMonth((m) => m - 1);
+                    }
+                  }}
+                  className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
+                  {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
                 </span>
-                <div className="min-w-0">
-                  <h1 className="text-lg font-bold tracking-tight truncate">
-                    {account?.name ?? effectiveCode}
-                  </h1>
-                  {account?.memo && (
-                    <p className="text-xs text-[#787774] dark:text-[#9b9a97] truncate">
-                      {account.memo}
-                    </p>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  aria-label="다음 기간"
+                  onClick={() => {
+                    if (detailTab === 'monthly') {
+                      setDetailYear((y) => y + 1);
+                    } else if (detailMonth === 12) {
+                      setDetailYear((y) => y + 1);
+                      setDetailMonth(1);
+                    } else {
+                      setDetailMonth((m) => m + 1);
+                    }
+                  }}
+                  className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailYear(currentYear);
+                    setDetailMonth(currentMonth);
+                  }}
+                  className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
+                >
+                  이번 달
+                </button>
               </div>
+            ) : undefined
+          }
+          right={
+            <>
+              <PcHeaderKpi label="전체 자산" value={formatKrw(totalBalance)} />
+              {effectiveCode && (
+                <>
+                  <PcHeaderKpi
+                    label={detailTab === 'yearly' ? '누적 입금' : detailTab === 'monthly' ? `${detailYear} 입금` : '입금'}
+                    value={formatNumber(kpiData.inVal)}
+                    tone="in"
+                  />
+                  <PcHeaderKpi
+                    label={detailTab === 'yearly' ? '누적 출금' : detailTab === 'monthly' ? `${detailYear} 출금` : '출금'}
+                    value={formatNumber(kpiData.outVal)}
+                    tone="out"
+                  />
+                  <PcHeaderKpi
+                    label={account?.name ?? effectiveCode}
+                    value={formatKrw(kpiData.balVal)}
+                  />
+                </>
+              )}
+            </>
+          }
+        />
 
-              <div className="flex flex-wrap items-center gap-2">
-                {detailTab !== 'yearly' && (
-                  <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
-                    <button
-                      type="button"
-                      aria-label="이전 기간"
-                      onClick={() => {
-                        if (detailTab === 'monthly') {
-                          setDetailYear((y) => y - 1);
-                        } else if (detailMonth === 1) {
-                          setDetailYear((y) => y - 1);
-                          setDetailMonth(12);
-                        } else {
-                          setDetailMonth((m) => m - 1);
-                        }
-                      }}
-                      className="w-6 h-6 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
-                      {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* 좌측: 통장 선택 패널 */}
+          <aside className="w-72 shrink-0 border-r border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex flex-col overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex items-center justify-between text-[11px] font-semibold text-[#787774] dark:text-[#9b9a97] shrink-0">
+              <span>통장 목록</span>
+              <span className="tabular-nums">{activeAccounts.length}개</span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
+              {groupNames.map((groupName) => {
+                const items = activeAccounts.filter((i) => i.account.group === groupName);
+                const groupSum = items.reduce((s, i) => s + i.balance, 0);
+
+                return (
+                  <section key={groupName} className="space-y-1">
+                    <div className="px-2 flex items-center justify-between text-[11px] font-semibold text-[#787774] dark:text-[#9b9a97]">
+                      <span>{groupName}</span>
+                      <span className="tabular-nums">{formatNumber(groupSum)}</span>
+                    </div>
+                    <div className="space-y-0.5">
+                      {items.map(({ account: acc, balance }) => {
+                        const active = effectiveCode === acc.code;
+                        return (
+                          <button
+                            key={acc.code}
+                            type="button"
+                            onClick={() => onSelectAccount(acc.code)}
+                            className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition ${
+                              active
+                                ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white'
+                                : 'hover:bg-[#efefec] dark:hover:bg-[#262626] text-[#37352f] dark:text-[#d8d8d5]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="inline-flex items-center justify-center min-w-[22px] h-5 px-1 rounded bg-white/80 dark:bg-[#3a3a3a] border border-[#e3e3e0] dark:border-[#444] font-mono text-[11px] font-semibold text-[#5a5854] dark:text-[#d1d1ce] shrink-0">
+                                {acc.code}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-semibold truncate leading-tight">
+                                  {acc.name}
+                                </div>
+                                {acc.memo && (
+                                  <div className="text-[11px] text-[#787774] dark:text-[#9b9a97] truncate leading-tight mt-0.5">
+                                    {acc.memo}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <span className="text-xs font-bold tabular-nums shrink-0">
+                              {formatNumber(balance)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          </aside>
+
+          {/* 우측: 선택 통장 상세 원장 워크스페이스 */}
+          {!effectiveCode ? (
+            <div className="flex-1 flex items-center justify-center text-sm text-[#787774] dark:text-[#9b9a97]">
+              왼쪽에서 조회할 통장을 선택해 주세요.
+            </div>
+          ) : (
+            <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
+              {/* 선택 통장 배지 + 탭 서브 바 */}
+              <div className="px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded bg-white dark:bg-[#2f2f2f] border border-[#e3e3e0] dark:border-[#3c3c3c] font-mono text-[11px] font-bold text-[#5a5854] dark:text-[#e6e6e4] shrink-0">
+                    {effectiveCode}
+                  </span>
+                  <span className="text-sm font-bold truncate">
+                    {account?.name ?? effectiveCode}
+                  </span>
+                  {account?.memo && (
+                    <span className="text-xs text-[#787774] dark:text-[#9b9a97] truncate">
+                      {account.memo}
                     </span>
-                    <button
-                      type="button"
-                      aria-label="다음 기간"
-                      onClick={() => {
-                        if (detailTab === 'monthly') {
-                          setDetailYear((y) => y + 1);
-                        } else if (detailMonth === 12) {
-                          setDetailYear((y) => y + 1);
-                          setDetailMonth(1);
-                        } else {
-                          setDetailMonth((m) => m + 1);
-                        }
-                      }}
-                      className="w-6 h-6 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDetailYear(currentYear);
-                        setDetailMonth(currentMonth);
-                      }}
-                      className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
-                    >
-                      이번 달
-                    </button>
-                  </div>
-                )}
+                  )}
+                  <span
+                    className={`ml-2 text-xs font-semibold tabular-nums whitespace-nowrap ${
+                      netVal >= 0
+                        ? 'text-[#2b6f47] dark:text-[#57c283]'
+                        : 'text-[#c92a2a] dark:text-[#ff8787]'
+                    }`}
+                  >
+                    순변동 {netVal >= 0 ? `+${formatNumber(netVal)}` : formatNumber(netVal)}
+                  </span>
+                </div>
 
                 <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
                   {(
@@ -398,38 +431,9 @@ export function AssetsPage({
                   ))}
                 </div>
               </div>
-            </header>
 
-            {/* KPI 카드 4칸 (현재 탭 기준 자동 전환) */}
-            <div className="grid grid-cols-4 gap-3 px-6 py-4 shrink-0">
-              <div className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#202020] px-4 py-3">
-                <div className="text-[11px] text-[#787774] dark:text-[#9b9a97]">{kpiData.inLabel}</div>
-                <div className="text-base font-bold tabular-nums text-[#1c7ed6] dark:text-[#74c0fc] mt-0.5">
-                  {formatKrw(kpiData.inVal)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#202020] px-4 py-3">
-                <div className="text-[11px] text-[#787774] dark:text-[#9b9a97]">{kpiData.outLabel}</div>
-                <div className="text-base font-bold tabular-nums text-[#c92a2a] dark:text-[#ff8787] mt-0.5">
-                  {formatKrw(kpiData.outVal)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#202020] px-4 py-3">
-                <div className="text-[11px] text-[#787774] dark:text-[#9b9a97]">{kpiData.netLabel}</div>
-                <div className="text-base font-bold tabular-nums text-[#37352f] dark:text-white mt-0.5">
-                  {netVal >= 0 ? `+${formatKrw(netVal)}` : formatKrw(netVal)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#202020] px-4 py-3">
-                <div className="text-[11px] text-[#787774] dark:text-[#9b9a97]">{kpiData.balLabel}</div>
-                <div className="text-base font-bold tabular-nums text-[#37352f] dark:text-white mt-0.5">
-                  {formatKrw(kpiData.balVal)}
-                </div>
-              </div>
-            </div>
-
-            {/* 탭별 데이터 테이블 */}
-            <div className="flex-1 min-h-0 flex flex-col px-6 pb-6 overflow-hidden">
+              {/* 탭별 데이터 테이블 */}
+              <div className="flex-1 min-h-0 flex flex-col px-6 pt-4 pb-5 overflow-hidden">
               {detailTab === 'daily' && (
                 <>
                   {/* 검색 & 구분 필터 바 */}
@@ -677,7 +681,8 @@ export function AssetsPage({
               )}
             </div>
           </section>
-        )}
+          )}
+        </div>
       </div>
     );
   }

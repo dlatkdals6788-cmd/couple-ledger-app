@@ -50,8 +50,14 @@ import {
 import {
   APP_VERSION,
   buildSupabaseShareLink,
+  clearLegacyLocalSupabaseAuth,
+  clearPcSessionUnlocked,
   consumeSharedSupabaseFromQuery,
+  isPcSessionUnlocked,
+  isPcWebEnvironment,
+  loadInitialSupabaseConnectionForEnv,
   loadSupabaseConnection,
+  markPcSessionUnlocked,
   parseSupabaseShareLink,
   saveSupabaseConnection,
   type SavedSupabaseConnection,
@@ -79,9 +85,10 @@ type AppTab = 'ledger' | 'assets' | 'journal' | 'stats' | 'plan' | 'settings' | 
 
 const localRepository = new LocalStorageRepository();
 
-const NAV_ITEMS: readonly { key: 'ledger' | 'assets' | 'stats' | 'settings'; label: string; icon: typeof CalendarDays }[] = [
+const NAV_ITEMS: readonly { key: 'ledger' | 'assets' | 'journal' | 'stats' | 'settings'; label: string; icon: typeof CalendarDays }[] = [
   { key: 'ledger', label: '가계부', icon: CalendarDays },
   { key: 'assets', label: '자산', icon: Wallet },
+  { key: 'journal', label: '사용일지', icon: Table2 },
   { key: 'stats', label: '통계', icon: BarChart3 },
   { key: 'settings', label: '설정', icon: Settings },
 ];
@@ -113,10 +120,16 @@ function formatNowTime(): string {
  */
 export default function App() {
   const isDesktop = useIsDesktop();
+  const initialBootRef = useRef<ReturnType<typeof loadInitialSupabaseConnectionForEnv> | null>(null);
+  if (!initialBootRef.current) {
+    initialBootRef.current = loadInitialSupabaseConnectionForEnv();
+  }
+  const initialBoot = initialBootRef.current;
+
   const [activeTab, setActiveTab] = useState<AppTab>('ledger');
   const [theme, setTheme] = useState<ThemeMode>(() => getSavedTheme());
-  const [supabaseConfig, setSupabaseConfig] = useState<SavedSupabaseConnection>(() =>
-    loadSupabaseConnection(),
+  const [supabaseConfig, setSupabaseConfig] = useState<SavedSupabaseConnection>(
+    () => initialBoot.config,
   );
   const [sheetsConfig, setSheetsConfig] = useState<SavedSheetsConnection>(() =>
     loadSheetsConnection(),
@@ -145,7 +158,7 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
-  const [quickLoginOpen, setQuickLoginOpen] = useState(false);
+  const [quickLoginOpen, setQuickLoginOpen] = useState(() => initialBoot.needsPcPasswordUnlock);
   const [quickLoginError, setQuickLoginError] = useState('');
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
@@ -575,6 +588,7 @@ export default function App() {
       const currentSb = loadSupabaseConnection();
       const sameProject =
         currentSb.enabled &&
+        isPcSessionUnlocked() &&
         currentSb.projectUrl.replace(/\/+$/, '') === sharedSupabase.projectUrl.replace(/\/+$/, '') &&
         (!sharedSupabase.userEmail || currentSb.userEmail === sharedSupabase.userEmail);
 
@@ -590,6 +604,7 @@ export default function App() {
           projectUrl: sharedSupabase.projectUrl,
           anonKey: sharedSupabase.anonKey,
           userEmail: sharedSupabase.userEmail ?? prev.userEmail,
+          sessionOnly: isPcWebEnvironment() ? true : prev.sessionOnly,
         };
         saveSupabaseConnection(updated);
         return updated;
@@ -696,19 +711,24 @@ export default function App() {
     }
     setSyncing(true);
     try {
+      const effectiveSessionOnly = isPcWebEnvironment() ? true : params.sessionOnly;
       const candidate = new SupabaseRepository({
         projectUrl: params.projectUrl,
         anonKey: params.anonKey,
-        sessionOnly: params.sessionOnly,
+        sessionOnly: effectiveSessionOnly,
       });
       const loggedInEmail = await candidate.signInWithPassword(params.email, params.password);
+      if (effectiveSessionOnly) {
+        clearLegacyLocalSupabaseAuth();
+        markPcSessionUnlocked();
+      }
       const snapshot = await candidate.loadAllSnapshot();
       const nextSbConfig: SavedSupabaseConnection = {
         enabled: true,
         projectUrl: params.projectUrl,
         anonKey: params.anonKey,
         userEmail: loggedInEmail,
-        sessionOnly: params.sessionOnly,
+        sessionOnly: effectiveSessionOnly,
         lastSyncedAt: formatNowTime(),
       };
       saveSupabaseConnection(nextSbConfig);
@@ -749,20 +769,14 @@ export default function App() {
       if (activeRepository instanceof SupabaseRepository) {
         await activeRepository.signOut().catch(() => {});
       }
-      const nextSbConfig: SavedSupabaseConnection = supabaseConfig.sessionOnly
-        ? {
-            enabled: false,
-            projectUrl: '',
-            anonKey: '',
-            userEmail: '',
-            sessionOnly: false,
-            lastSyncedAt: '',
-          }
-        : {
-            ...supabaseConfig,
-            enabled: false,
-            lastSyncedAt: '',
-          };
+      clearPcSessionUnlocked();
+      clearLegacyLocalSupabaseAuth();
+      const nextSbConfig: SavedSupabaseConnection = {
+        ...supabaseConfig,
+        enabled: false,
+        sessionOnly: isPcWebEnvironment() ? true : supabaseConfig.sessionOnly,
+        lastSyncedAt: '',
+      };
       saveSupabaseConnection(nextSbConfig);
       setSupabaseConfig(nextSbConfig);
       setDemoPreviewMode(false);
@@ -1361,19 +1375,17 @@ export default function App() {
           )}
 
           {activeTab === 'plan' && (
-            <div className="md:max-w-6xl md:mx-auto">
-              <MonthlyPlanPage
-                repository={!demoPreviewMode ? supabaseRepository : null}
-                year={year}
-                month={month}
-                onPrevMonth={handlePrevMonth}
-                onNextMonth={handleNextMonth}
-                onRefreshLedger={async () => {
-                  await loadFromRepository(activeRepository, false, { silent: true });
-                }}
-                onNotify={showToast}
-              />
-            </div>
+            <MonthlyPlanPage
+              repository={!demoPreviewMode ? supabaseRepository : null}
+              year={year}
+              month={month}
+              onPrevMonth={handlePrevMonth}
+              onNextMonth={handleNextMonth}
+              onRefreshLedger={async () => {
+                await loadFromRepository(activeRepository, false, { silent: true });
+              }}
+              onNotify={showToast}
+            />
           )}
 
           {activeTab === 'master' && (
@@ -1435,9 +1447,9 @@ export default function App() {
           )}
         </main>
 
-        {/* 모바일 하단 4탭바 (불투명 sticky + 아이폰 홈 인디케이터 위로 여백 확보) */}
+        {/* 모바일 하단 5탭바 (불투명 sticky + 아이폰 홈 인디케이터 위로 여백 확보) */}
         <nav
-          className="md:hidden sticky bottom-0 shrink-0 z-30 bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-4 pt-2 pb-[max(30px,calc(18px+env(safe-area-inset-bottom)))]"
+          className="md:hidden sticky bottom-0 shrink-0 z-30 bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-5 pt-2 pb-[max(30px,calc(18px+env(safe-area-inset-bottom)))]"
           aria-label="모바일 하단 메뉴"
         >
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
@@ -1454,7 +1466,7 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-5 h-5" strokeWidth={1.8} />
-                <span className="text-[11px] leading-tight">{label}</span>
+                <span className="text-[10.5px] leading-tight whitespace-nowrap">{label}</span>
               </button>
             );
           })}
@@ -1462,7 +1474,7 @@ export default function App() {
       </div>
 
       {/* 모바일 우하단 플로팅 + 버튼 */}
-      {(activeTab === 'ledger' || activeTab === 'assets') && (
+      {(activeTab === 'ledger' || activeTab === 'assets' || activeTab === 'journal') && (
         <button
           type="button"
           aria-label="가계부 입력"

@@ -9,6 +9,20 @@ export function formatNumber(amount: number): string {
   return Math.round(amount).toLocaleString('ko-KR');
 }
 
+export function formatCompactKrw(amount: number): string {
+  const rounded = Math.round(amount);
+  if (rounded === 0) return '0';
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+  if (abs >= 100_000_000) {
+    return `${sign}${(abs / 100_000_000).toFixed(1).replace(/\.0$/, '')}억`;
+  }
+  if (abs >= 10_000) {
+    return `${sign}${Math.round(abs / 10_000).toLocaleString('ko-KR')}만`;
+  }
+  return `${sign}${abs.toLocaleString('ko-KR')}`;
+}
+
 export function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }

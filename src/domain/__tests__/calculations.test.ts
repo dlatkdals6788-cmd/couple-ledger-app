@@ -12,10 +12,13 @@ import {
   calculateMonthlyDailySummaries,
   calculateMonthlyExternalFlow,
   calculatePcPlanTotals,
+  calculateScopedAnnualCashFlow,
   calculateStatsAggregation,
   createTransferPair,
   evalCalcExpression,
+  filterAccountsByScope,
   getAccountEntriesWithRunningBalance,
+  isInvestmentAccount,
 } from '../calculations';
 import { generateSortKey } from '../sortKey';
 
@@ -218,5 +221,54 @@ describe('가계부 순수 계산 로직 검산', () => {
     expect(rowAApr?.months[3].endingBalance).toBe(5507000);
     expect(rowAApr?.months[4].endingBalance).toBe(0);
     expect(rowAApr?.yearEndBalance).toBe(5507000);
+  });
+
+  it('자산 범위 분리(전체/통장/투자) 및 범위 경계 이체 현금흐름 검산', () => {
+    const investAcc = CODE_MASTER_SEED.find((c) => c.code === 'F')!;
+    const bankAcc = CODE_MASTER_SEED.find((c) => c.code === 'A')!;
+    expect(isInvestmentAccount(investAcc)).toBe(true);
+    expect(isInvestmentAccount(bankAcc)).toBe(false);
+    expect(filterAccountsByScope(CODE_MASTER_SEED, 'bank').map((a) => a.code)).not.toContain('F');
+    expect(filterAccountsByScope(CODE_MASTER_SEED, 'invest').map((a) => a.code)).toEqual(['F']);
+
+    const entries = createSeedEntries();
+    // 1월: 저금통장(A) -> 투자(F) 500,000원 이체 추가
+    const pair = createTransferPair(
+      {
+        year: 2027,
+        month: 1,
+        day: 20,
+        fromCode: 'A',
+        toCode: 'F',
+        amount: 500000,
+        desc: '투자 이체 테스트',
+        memo: '',
+      },
+      'tr-test-inv',
+      'tg-test-inv',
+    );
+    const withTransfer = [...entries, ...pair];
+
+    const allFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'all');
+    const bankFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'bank');
+    const investFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'invest');
+
+    const baseAll = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'all');
+    const baseBank = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'bank');
+    const baseInvest = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'invest');
+
+    // 전체에서는 내부이체 상쇄 -> 1월 입·출금 변동 없음
+    expect(allFlow.months[0].inSum).toBe(baseAll.months[0].inSum);
+    expect(allFlow.months[0].outSum).toBe(baseAll.months[0].outSum);
+
+    // 통장(투자 제외)에서는 출금 +500,000 반영
+    expect(bankFlow.months[0].outSum).toBe(baseBank.months[0].outSum + 500000);
+    // 투자에서는 입금 +500,000 반영
+    expect(investFlow.months[0].inSum).toBe(baseInvest.months[0].inSum + 500000);
+
+    // 미도래 월(3~12월)은 hasActivity=false, endingBalance=0
+    expect(allFlow.months[2].hasActivity).toBe(false);
+    expect(allFlow.months[2].endingBalance).toBe(0);
+    expect(investFlow.months[2].endingBalance).toBe(0);
   });
 });

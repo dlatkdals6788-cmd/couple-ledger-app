@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Lock, X } from 'lucide-react';
+import { isPcWebEnvironment } from '../utils/supabaseConfig';
 
 interface QuickLoginModalProps {
   open: boolean;
@@ -14,7 +15,7 @@ interface QuickLoginModalProps {
 }
 
 /**
- * PC 즐겨찾기 링크 접속 시 홈 화면 위에 바로 뜨는 비밀번호 전용 빠른 로그인 팝업
+ * PC 즐겨찾기 링크 접속 또는 브라우저 재시작 시 홈 화면 위에 바로 뜨는 비밀번호 전용 빠른 로그인 팝업
  */
 export function QuickLoginModal({
   open,
@@ -27,16 +28,17 @@ export function QuickLoginModal({
   onClose,
   onGoToSettings,
 }: QuickLoginModalProps) {
+  const isPcWeb = isPcWebEnvironment();
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [sessionOnly, setSessionOnly] = useState(initialSessionOnly);
+  const [sessionOnly, setSessionOnly] = useState(isPcWeb || initialSessionOnly);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setPassword('');
     setShowPassword(false);
-    setSessionOnly(initialSessionOnly);
+    setSessionOnly(isPcWebEnvironment() || initialSessionOnly);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
     return () => window.clearTimeout(timer);
   }, [open, initialSessionOnly]);
@@ -132,12 +134,17 @@ export function QuickLoginModal({
           </div>
 
           <label className="flex items-center justify-between gap-2 text-[11px] text-[#5a5854] dark:text-[#c7c7c4] cursor-pointer">
-            <span>회사·공용 PC 모드 (창 닫으면 자동 로그아웃)</span>
+            <span>
+              {isPcWeb
+                ? 'PC에서는 컴퓨터 재시작 시 비밀번호를 다시 입력합니다'
+                : 'PC·브라우저 종료 시 자동 로그아웃 (보안 기본)'}
+            </span>
             <input
               type="checkbox"
-              checked={sessionOnly}
+              checked={isPcWeb ? true : sessionOnly}
+              disabled={isPcWeb}
               onChange={(e) => setSessionOnly(e.target.checked)}
-              className="w-4 h-4 accent-[#37352f]"
+              className="w-4 h-4 accent-[#37352f] disabled:opacity-60"
             />
           </label>
 

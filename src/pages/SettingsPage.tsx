@@ -20,7 +20,11 @@ import {
 import { MobileMasterViewModal } from '../components/MobileMasterViewModal';
 import type { SupabaseRepository } from '../repositories/SupabaseRepository';
 import type { CodeMasterItem, OpeningBalanceItem } from '../types/ledger';
-import { APP_VERSION, type SavedSupabaseConnection } from '../utils/supabaseConfig';
+import {
+  APP_VERSION,
+  isPcWebEnvironment,
+  type SavedSupabaseConnection,
+} from '../utils/supabaseConfig';
 import type { ThemeMode } from '../utils/theme';
 
 interface SettingsPageProps {
@@ -93,7 +97,9 @@ export function SettingsPage({
   const [sbKey, setSbKey] = useState(supabaseConfig.anonKey);
   const [sbEmail, setSbEmail] = useState(supabaseConfig.userEmail);
   const [sbPassword, setSbPassword] = useState('');
-  const [sbSessionOnly, setSbSessionOnly] = useState(supabaseConfig.sessionOnly);
+  const [sbSessionOnly, setSbSessionOnly] = useState(
+    () => supabaseConfig.sessionOnly || isPcWebEnvironment(),
+  );
   const [showSbKey, setShowSbKey] = useState(false);
   const [showSbPassword, setShowSbPassword] = useState(false);
   const [sbConnecting, setSbConnecting] = useState(false);
@@ -109,7 +115,7 @@ export function SettingsPage({
     setSbUrl(supabaseConfig.projectUrl);
     setSbKey(supabaseConfig.anonKey);
     if (supabaseConfig.userEmail) setSbEmail(supabaseConfig.userEmail);
-    setSbSessionOnly(supabaseConfig.sessionOnly);
+    setSbSessionOnly(supabaseConfig.sessionOnly || isPcWebEnvironment());
     if (supabaseConfig.projectUrl && supabaseConfig.anonKey) {
       setEditConnInfo(false);
     }
@@ -483,13 +489,16 @@ export function SettingsPage({
 
               <label className="px-4 py-3 flex items-center justify-between gap-2 cursor-pointer">
                 <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
-                  회사·공용 PC 모드 (브라우저 닫으면 자동 로그아웃)
+                  {isPcWebEnvironment()
+                    ? 'PC·브라우저 재시작 시 비밀번호 재입력 (보안 기본)'
+                    : '회사·공용 PC 모드 (브라우저 닫으면 자동 로그아웃)'}
                 </span>
                 <input
                   type="checkbox"
-                  checked={sbSessionOnly}
+                  checked={isPcWebEnvironment() ? true : sbSessionOnly}
+                  disabled={isPcWebEnvironment()}
                   onChange={(e) => setSbSessionOnly(e.target.checked)}
-                  className="w-4 h-4 accent-[#007aff]"
+                  className="w-4 h-4 accent-[#007aff] disabled:opacity-60"
                 />
               </label>
 

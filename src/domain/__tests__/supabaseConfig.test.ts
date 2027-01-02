@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { buildSupabaseShareLink, parseSupabaseShareLink } from '../../utils/supabaseConfig';
+import {
+  buildSupabaseShareLink,
+  loadInitialSupabaseConnectionForEnv,
+  markPcSessionUnlocked,
+  parseSupabaseShareLink,
+  PC_SESSION_UNLOCKED_KEY,
+  saveSupabaseConnection,
+} from '../../utils/supabaseConfig';
+
+function makeStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+    clear: () => map.clear(),
+  };
+}
 
 describe('parseSupabaseShareLink 카톡 공유 링크 · PC 즐겨찾기 파싱 검증', () => {
   it('정상 공유 링크 URL에서 Project URL과 Anon Key를 추출한다', () => {
@@ -68,5 +89,112 @@ describe('parseSupabaseShareLink 카톡 공유 링크 · PC 즐겨찾기 파싱 
     ).toBeNull();
     expect(parseSupabaseShareLink('그냥 아무 텍스트')).toBeNull();
     expect(parseSupabaseShareLink('')).toBeNull();
+  });
+});
+
+describe('PC 재시작 비밀번호 재입력 잠금 (supabaseConfig)', () => {
+  it('sessionOnly=true 저장 시 sessionStorage에 활성 상태, localStorage에 비활성 프로필(enabled=false)을 기억한다', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const localStorage = makeStorage();
+    const sessionStorage = makeStorage();
+    (globalThis as { window?: unknown }).window = {
+      innerWidth: 1280,
+      navigator: { userAgent: 'Mozilla/5.0' },
+      matchMedia: () => ({ matches: false }),
+      localStorage,
+      sessionStorage,
+    };
+    try {
+      saveSupabaseConnection({
+        enabled: true,
+        projectUrl: 'https://demo.supabase.co',
+        anonKey: 'sb_publishable_1234567890',
+        userEmail: 'test@gmail.com',
+        sessionOnly: true,
+        lastSyncedAt: '12:00:00',
+      });
+      const sess = JSON.parse(sessionStorage.getItem('couple_ledger_supabase_config_v1') ?? '{}');
+      const loc = JSON.parse(localStorage.getItem('couple_ledger_supabase_config_v1') ?? '{}');
+      expect(sess.enabled).toBe(true);
+      expect(loc.enabled).toBe(false);
+      expect(loc.userEmail).toBe('test@gmail.com');
+      expect(loc.projectUrl).toBe('https://demo.supabase.co');
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+
+  it('PC 웹에서 sessionStorage가 비어 있으면(컴퓨터·브라우저 재시작) 비밀번호 팝업이 필요하고 기존 로컬 토큰을 삭제한다', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const localStorage = makeStorage();
+    const sessionStorage = makeStorage();
+    localStorage.setItem(
+      'couple_ledger_supabase_config_v1',
+      JSON.stringify({
+        enabled: true,
+        projectUrl: 'https://demo.supabase.co',
+        anonKey: 'sb_publishable_1234567890',
+        userEmail: 'test@gmail.com',
+        sessionOnly: false,
+        lastSyncedAt: '12:00:00',
+      }),
+    );
+    localStorage.setItem('couple-ledger-sb-auth-local', '{"access_token":"old"}');
+    (globalThis as { window?: unknown }).window = {
+      innerWidth: 1280,
+      navigator: { userAgent: 'Mozilla/5.0' },
+      matchMedia: () => ({ matches: false }),
+      localStorage,
+      sessionStorage,
+    };
+    try {
+      const boot = loadInitialSupabaseConnectionForEnv();
+      expect(boot.config.enabled).toBe(false);
+      expect(boot.config.sessionOnly).toBe(true);
+      expect(boot.config.userEmail).toBe('test@gmail.com');
+      expect(boot.needsPcPasswordUnlock).toBe(true);
+      expect(localStorage.getItem('couple-ledger-sb-auth-local')).toBeNull();
+
+      // 동일 세션에서 잠금 해제 후에는 유지됨
+      markPcSessionUnlocked();
+      expect(sessionStorage.getItem(PC_SESSION_UNLOCKED_KEY)).toBe('1');
+      saveSupabaseConnection({ ...boot.config, enabled: true, sessionOnly: true });
+      const unlockedBoot = loadInitialSupabaseConnectionForEnv();
+      expect(unlockedBoot.config.enabled).toBe(true);
+      expect(unlockedBoot.needsPcPasswordUnlock).toBe(false);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+
+  it('모바일(390px) 환경에서는 기존 로그인 유지 상태를 그대로 보존한다', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const localStorage = makeStorage();
+    const sessionStorage = makeStorage();
+    localStorage.setItem(
+      'couple_ledger_supabase_config_v1',
+      JSON.stringify({
+        enabled: true,
+        projectUrl: 'https://demo.supabase.co',
+        anonKey: 'sb_publishable_1234567890',
+        userEmail: 'test@gmail.com',
+        sessionOnly: false,
+        lastSyncedAt: '12:00:00',
+      }),
+    );
+    (globalThis as { window?: unknown }).window = {
+      innerWidth: 390,
+      navigator: { userAgent: 'Mozilla/5.0 (iPhone)' },
+      matchMedia: () => ({ matches: false }),
+      localStorage,
+      sessionStorage,
+    };
+    try {
+      const boot = loadInitialSupabaseConnectionForEnv();
+      expect(boot.config.enabled).toBe(true);
+      expect(boot.needsPcPasswordUnlock).toBe(false);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 });

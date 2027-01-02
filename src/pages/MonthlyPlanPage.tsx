@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, ChevronLeft, ChevronRight, Copy, RefreshCw, Save } from 'lucide-react';
+import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import { PlanCalcModal } from '../components/PlanCalcModal';
 import {
   calculateOwnerSettlement,
@@ -213,12 +214,15 @@ export function MonthlyPlanPage({
 
   if (!repository) {
     return (
-      <div className="p-6">
-        <div className="rounded-lg border border-[#e3e3e0] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] p-6 text-sm text-[#5a5854] dark:text-[#b8b8b5] leading-relaxed">
-          PC <strong>월정산 · 계산기</strong> 화면은{' '}
-          <strong>Supabase DB 로그인 연결</strong> 후 사용할 수 있습니다.
-          <br />
-          왼쪽 메뉴의 <strong>설정</strong>에서 먼저 Supabase DB에 연결해 주세요.
+      <div className="min-h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4]">
+        <PcWorkspaceHeader title="월정산" />
+        <div className="p-6 max-w-6xl w-full mx-auto">
+          <div className="rounded-lg border border-[#e3e3e0] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] p-6 text-sm text-[#5a5854] dark:text-[#b8b8b5] leading-relaxed">
+            PC <strong>월정산 · 계산기</strong> 화면은{' '}
+            <strong>Supabase DB 로그인 연결</strong> 후 사용할 수 있습니다.
+            <br />
+            왼쪽 메뉴의 <strong>설정</strong>에서 먼저 Supabase DB에 연결해 주세요.
+          </div>
         </div>
       </div>
     );
@@ -492,13 +496,12 @@ export function MonthlyPlanPage({
   );
 
   return (
-    <div className="p-4 md:p-6 space-y-5 text-[#37352f] dark:text-[#e6e6e4]">
-      {/* 상단 헤더 (제목 1줄 + 연월/액션 2번째 줄) */}
-      <div className="border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4 space-y-2.5">
-        <h1 className="text-xl font-bold tracking-tight">월정산</h1>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-0.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
+    <div className="min-h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4]">
+      {/* 상단 헤더 (전 화면 동일 높이 96px) */}
+      <PcWorkspaceHeader
+        title="월정산"
+        left={
+          <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
             <button
               type="button"
               aria-label="이전 달"
@@ -519,75 +522,89 @@ export function MonthlyPlanPage({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+        }
+        right={
+          <>
+            <PcHeaderKpi label="상민" value={formatNumber(sangminTotals.remaining)} />
+            <PcHeaderKpi label="은지" value={formatNumber(eunjiTotals.remaining)} />
+            <PcHeaderKpi
+              label="공동 입금 예정"
+              value={formatKrw(combinedRemaining)}
+              tone="in"
+            />
+          </>
+        }
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={loading || copyingPrev}
-              onClick={() => void handleCopyPrevMonth()}
-              className="min-w-[136px] px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <Copy className="w-3.5 h-3.5 opacity-75" />
-              {copyingPrev ? '불러오는 중...' : '전월 전체 불러오기'}
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void loadMonthData()}
-              className="min-w-[82px] px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${loading ? 'animate-spin' : ''}`} />
-              새로고침
-            </button>
-            <button
-              type="button"
-              disabled={saving || loading}
-              onClick={() => void handleSave()}
-              className="min-w-[82px] px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-            >
-              {dirty && (
-                <span
-                  className="w-1.5 h-1.5 rounded-full bg-[#f59f00]"
-                  aria-label="저장되지 않은 변경 사항"
-                />
-              )}
-              <Save className="w-3.5 h-3.5" />
-              {saving ? '저장 중...' : '저장'}
-            </button>
-          </div>
-        </div>
+      {/* 작업 버튼 서브 바 */}
+      <div className="px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex flex-wrap items-center justify-end gap-2 shrink-0">
+        <button
+          type="button"
+          disabled={loading || copyingPrev}
+          onClick={() => void handleCopyPrevMonth()}
+          className="min-w-[136px] px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <Copy className="w-3.5 h-3.5 opacity-75" />
+          {copyingPrev ? '불러오는 중...' : '전월 전체 불러오기'}
+        </button>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void loadMonthData()}
+          className="min-w-[82px] px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${loading ? 'animate-spin' : ''}`} />
+          새로고침
+        </button>
+        <button
+          type="button"
+          disabled={saving || loading}
+          onClick={() => void handleSave()}
+          className="min-w-[82px] px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          {dirty && (
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-[#f59f00]"
+              aria-label="저장되지 않은 변경 사항"
+            />
+          )}
+          <Save className="w-3.5 h-3.5" />
+          {saving ? '저장 중...' : '저장'}
+        </button>
       </div>
 
-      {loadError && (
-        <div className="rounded-md border border-[#f5c2c0] bg-[#fff5f5] dark:bg-[#2f1d1d] dark:border-[#5e2a2a] px-4 py-3 text-xs text-[#c92a2a] dark:text-[#ff8787]">
-          {loadError}
-        </div>
-      )}
-
-      {loading && draftRows.length === 0 ? (
-        <div className="py-16 text-center text-xs text-[#787774] dark:text-[#9b9a97]">
-          {year}년 {month}월 월정산 데이터를 불러오는 중입니다...
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {renderOwnerCard('상민 월정산', sangminRows, sangminTotals)}
-            {renderOwnerCard('은지 월정산', eunjiRows, eunjiTotals)}
+      <div className="p-4 md:p-6 max-w-6xl w-full mx-auto space-y-5">
+        {loadError && (
+          <div className="rounded-md border border-[#f5c2c0] bg-[#fff5f5] dark:bg-[#2f1d1d] dark:border-[#5e2a2a] px-4 py-3 text-xs text-[#c92a2a] dark:text-[#ff8787]">
+            {loadError}
           </div>
+        )}
 
-          <div className="rounded-lg border border-[#e3e3e0] dark:border-[#333333] bg-[#f7f7f5] dark:bg-[#202020] px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs text-[#5a5854] dark:text-[#b8b8b5]">
-              <strong className="text-[#37352f] dark:text-white">부부 합계 공동 입금 예정액</strong>
-              <span className="ml-2 text-[#787774] dark:text-[#9b9a97] tabular-nums">
-                (상민 {formatKrw(sangminTotals.remaining)} + 은지 {formatKrw(eunjiTotals.remaining)})
+        {loading && draftRows.length === 0 ? (
+          <div className="py-16 text-center text-xs text-[#787774] dark:text-[#9b9a97]">
+            {year}년 {month}월 월정산 데이터를 불러오는 중입니다...
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {renderOwnerCard('상민 월정산', sangminRows, sangminTotals)}
+              {renderOwnerCard('은지 월정산', eunjiRows, eunjiTotals)}
+            </div>
+
+            <div className="rounded-lg border border-[#e3e3e0] dark:border-[#333333] bg-[#f7f7f5] dark:bg-[#202020] px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-[#5a5854] dark:text-[#b8b8b5]">
+                <strong className="text-[#37352f] dark:text-white">부부 합계 공동 입금 예정액</strong>
+                <span className="ml-2 text-[#787774] dark:text-[#9b9a97] tabular-nums">
+                  (상민 {formatKrw(sangminTotals.remaining)} + 은지 {formatKrw(eunjiTotals.remaining)})
+                </span>
+              </div>
+              <span className="text-lg font-bold tabular-nums text-[#37352f] dark:text-white">
+                {formatKrw(combinedRemaining)}
               </span>
             </div>
-            <span className="text-lg font-bold tabular-nums text-[#37352f] dark:text-white">
-              {formatKrw(combinedRemaining)}
-            </span>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
 
       {activeModalRow && activeModalRow.itemCode && (
         <PlanCalcModal

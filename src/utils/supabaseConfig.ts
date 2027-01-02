@@ -11,6 +11,8 @@ export interface SavedSupabaseConnection {
 }
 
 const SUPABASE_CONFIG_KEY = 'couple_ledger_supabase_config_v1';
+export const PC_SESSION_UNLOCKED_KEY = 'bubu_pc_session_unlocked_v1';
+const LEGACY_LOCAL_AUTH_KEY = 'couple-ledger-sb-auth-local';
 
 const DEFAULT_CONFIG: SavedSupabaseConnection = {
   enabled: false,
@@ -46,6 +48,40 @@ export function isIosBrowser(): boolean {
 }
 
 /**
+ * PC 웹 브라우저 환경 여부 (768px 이상 && standalone PWA 아님)
+ * - PC 웹에서는 컴퓨터·브라우저 재시작 후 비밀번호를 다시 입력하도록 강제
+ */
+export function isPcWebEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth >= 768 && !isStandalonePwa();
+}
+
+export function isPcSessionUnlocked(): boolean {
+  if (!isPcWebEnvironment()) return true;
+  try {
+    return window.sessionStorage.getItem(PC_SESSION_UNLOCKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markPcSessionUnlocked(): void {
+  try {
+    window.sessionStorage.setItem(PC_SESSION_UNLOCKED_KEY, '1');
+  } catch {
+    // 무시
+  }
+}
+
+export function clearPcSessionUnlocked(): void {
+  try {
+    window.sessionStorage.removeItem(PC_SESSION_UNLOCKED_KEY);
+  } catch {
+    // 무시
+  }
+}
+
+/**
  * 사용자의 브라우저 저장소에만 Supabase 연결 정보(Project URL / Anon Key)를 보관합니다.
  * - 비밀번호와 service_role 키는 절대 저장하지 않으며, 소스 코드에도 하드코딩하지 않습니다.
  */
@@ -77,7 +113,17 @@ export function saveSupabaseConnection(config: SavedSupabaseConnection): void {
     const serialized = JSON.stringify(memoryConfig);
     if (config.sessionOnly) {
       window.sessionStorage.setItem(SUPABASE_CONFIG_KEY, serialized);
-      window.localStorage.removeItem(SUPABASE_CONFIG_KEY);
+      if (config.projectUrl.trim() && config.anonKey.trim()) {
+        // PC 재시작 후에도 URL/Key/Email은 기억하되 enabled=false로 저장해 비밀번호 재입력을 유도
+        const remembered: SavedSupabaseConnection = {
+          ...config,
+          enabled: false,
+          lastSyncedAt: '',
+        };
+        window.localStorage.setItem(SUPABASE_CONFIG_KEY, JSON.stringify(remembered));
+      } else {
+        window.localStorage.removeItem(SUPABASE_CONFIG_KEY);
+      }
     } else {
       window.localStorage.setItem(SUPABASE_CONFIG_KEY, serialized);
       window.sessionStorage.removeItem(SUPABASE_CONFIG_KEY);
@@ -87,11 +133,53 @@ export function saveSupabaseConnection(config: SavedSupabaseConnection): void {
   }
 }
 
+export function clearLegacyLocalSupabaseAuth(): void {
+  try {
+    window.localStorage.removeItem(LEGACY_LOCAL_AUTH_KEY);
+  } catch {
+    // 무시
+  }
+}
+
+/**
+ * 앱 최초 부팅 시 실행 환경에 맞게 연결 상태를 불러온다.
+ * - PC 웹에서 브라우저/컴퓨터 재시작 후 첫 접속이면 비밀번호를 다시 입력하도록 잠금 처리
+ * - 모바일 / iOS 홈 화면 앱에서는 기존 로그인 유지를 그대로 존중
+ */
+export function loadInitialSupabaseConnectionForEnv(): {
+  config: SavedSupabaseConnection;
+  needsPcPasswordUnlock: boolean;
+} {
+  const loaded = loadSupabaseConnection();
+  if (isPcWebEnvironment() && !isPcSessionUnlocked()) {
+    clearLegacyLocalSupabaseAuth();
+    const lockedConfig: SavedSupabaseConnection = {
+      ...loaded,
+      enabled: false,
+      sessionOnly: true,
+      lastSyncedAt: '',
+    };
+    memoryConfig = { ...lockedConfig };
+    const hasRememberedProfile = Boolean(
+      loaded.projectUrl && loaded.anonKey && loaded.userEmail,
+    );
+    return {
+      config: lockedConfig,
+      needsPcPasswordUnlock: hasRememberedProfile,
+    };
+  }
+  return {
+    config: loaded,
+    needsPcPasswordUnlock: false,
+  };
+}
+
 export function clearSupabaseConnection(): void {
   memoryConfig = { ...DEFAULT_CONFIG };
   try {
     window.localStorage.removeItem(SUPABASE_CONFIG_KEY);
     window.sessionStorage.removeItem(SUPABASE_CONFIG_KEY);
+    window.sessionStorage.removeItem(PC_SESSION_UNLOCKED_KEY);
   } catch {
     // 무시
   }

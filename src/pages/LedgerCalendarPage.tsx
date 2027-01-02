@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import {
   calculateMonthlyDailySummaries,
   calculateMonthlyExternalFlow,
@@ -117,11 +118,10 @@ export function LedgerCalendarPage({
 
     return (
       <div className="h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
-        {/* 상단 노션 헤더 바: 제목 1줄 + 컨트롤/KPI 2번째 줄 */}
-        <header className="px-6 py-3.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] space-y-2.5 shrink-0">
-          <h1 className="text-xl font-bold tracking-tight">가계부</h1>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* 상단 노션 헤더 바 (전 화면 동일 높이 96px) */}
+        <PcWorkspaceHeader
+          title="가계부"
+          left={
             <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
               <button
                 type="button"
@@ -143,29 +143,15 @@ export function LedgerCalendarPage({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="flex items-center gap-4 text-xs tabular-nums">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[#787774] dark:text-[#9b9a97]">입금</span>
-                <span className="font-bold text-[#1c7ed6] dark:text-[#74c0fc]">
-                  {formatNumber(flow.inSum)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[#787774] dark:text-[#9b9a97]">출금</span>
-                <span className="font-bold text-[#c92a2a] dark:text-[#ff8787]">
-                  {formatNumber(flow.outSum)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[#787774] dark:text-[#9b9a97]">합계</span>
-                <span className="font-bold text-[#37352f] dark:text-white">
-                  {formatNumber(flow.net)}
-                </span>
-              </div>
-            </div>
-          </div>
-        </header>
+          }
+          right={
+            <>
+              <PcHeaderKpi label="입금" value={formatNumber(flow.inSum)} tone="in" />
+              <PcHeaderKpi label="출금" value={formatNumber(flow.outSum)} tone="out" />
+              <PcHeaderKpi label="합계" value={formatNumber(flow.net)} />
+            </>
+          }
+        />
 
         {/* PC 자산별 필터 바 (기본 전체) */}
         {filterAccounts.length > 0 && onChangeAccountFilter && (

@@ -1,9 +1,14 @@
 import { Fragment, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { AssetScopeToggle, CashFlowDashboard } from '../components/CashFlowCharts';
+import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import {
   calculateAnnualAccountMatrix,
   calculatePcPlanTotals,
+  calculateScopedAnnualCashFlow,
   calculateStatsAggregation,
+  filterAccountsByScope,
+  type AssetScope,
 } from '../domain/calculations';
 import { groupMobilePlanItems, isPlanItemActiveForYm } from '../domain/planUtils';
 import type {
@@ -37,7 +42,7 @@ interface StatsPageProps {
   onNotify?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
-type StatsTab = 'agg' | 'annual' | 'plan';
+type StatsTab = 'flow' | 'agg' | 'annual' | 'plan';
 type AnnualViewMode = 'balance' | 'in' | 'out' | 'detail';
 
 function escapeCsvCell(value: string | number): string {
@@ -50,8 +55,8 @@ function escapeCsvCell(value: string | number): string {
 
 /**
  * ③ 통계
- * - PC: 집계표 | 연간 표 (1~12월) | 월 정산
- * - 모바일: 집계표 | 월 정산
+ * - PC · 모바일 공통: 현금흐름 | 집계표 | 연간 표 (1~12월) | 월 정산
+ * - 자산 범위 분리: 전체 | 통장(투자 제외) | 투자
  */
 export function StatsPage({
   year,
@@ -69,25 +74,52 @@ export function StatsPage({
   onSelectMonth,
   onNotify,
 }: StatsPageProps) {
-  const [tab, setTab] = useState<StatsTab>('agg');
+  const [tab, setTab] = useState<StatsTab>('flow');
+  const [scope, setScope] = useState<AssetScope>('all');
   const [annualMode, setAnnualMode] = useState<AnnualViewMode>('balance');
 
-  const allAggRows = calculateStatsAggregation(entries, codeMaster, year, month, openingBalances);
-  const aggRows = allAggRows.filter(
-    (r) =>
-      r.account.active !== false ||
-      r.inSum !== 0 ||
-      r.outSum !== 0 ||
-      r.endingBalance !== 0,
+  const allAggRaw = useMemo(
+    () => calculateStatsAggregation(entries, codeMaster, year, month, openingBalances),
+    [entries, codeMaster, year, month, openingBalances],
   );
+  const allActiveAggRows = useMemo(
+    () =>
+      allAggRaw.filter(
+        (r) =>
+          r.account.active !== false ||
+          r.inSum !== 0 ||
+          r.outSum !== 0 ||
+          r.endingBalance !== 0,
+      ),
+    [allAggRaw],
+  );
+
+  const scopedCodeMaster = useMemo(
+    () => filterAccountsByScope(codeMaster, scope),
+    [codeMaster, scope],
+  );
+
+  const aggRows = useMemo(
+    () =>
+      allActiveAggRows.filter((r) =>
+        scopedCodeMaster.some((a) => a.code === r.account.code),
+      ),
+    [allActiveAggRows, scopedCodeMaster],
+  );
+
   const totalIn = aggRows.reduce((s, r) => s + r.inSum, 0);
   const totalOut = aggRows.reduce((s, r) => s + r.outSum, 0);
   const totalBalance = aggRows.reduce((s, r) => s + r.endingBalance, 0);
   const maxBalance = Math.max(...aggRows.map((r) => Math.max(0, r.endingBalance)), 1);
 
   const annualMatrix = useMemo(
-    () => calculateAnnualAccountMatrix(entries, codeMaster, year, openingBalances),
-    [entries, codeMaster, year, openingBalances],
+    () => calculateAnnualAccountMatrix(entries, scopedCodeMaster, year, openingBalances),
+    [entries, scopedCodeMaster, year, openingBalances],
+  );
+
+  const annualCashFlow = useMemo(
+    () => calculateScopedAnnualCashFlow(entries, codeMaster, year, scope, openingBalances),
+    [entries, codeMaster, year, scope, openingBalances],
   );
 
   // 월정산 읽기 전용 데이터: 저장된 값이 없어도 항목 템플릿(금액 빈칸)을 항상 표시
@@ -234,20 +266,15 @@ export function StatsPage({
   };
 
   const isAnnual = tab === 'annual';
+  const activeFlowMonth = annualCashFlow.months[month - 1];
 
   return (
-    <div
-      className={`flex flex-col md:mx-auto md:px-6 md:py-5 md:space-y-4 ${
-        isAnnual ? 'md:max-w-[1440px]' : 'md:max-w-6xl'
-      }`}
-    >
-      {/* PC 상단 노션 헤더: 제목 1줄 + 컨트롤 2번째 줄 */}
-      <div className="hidden md:block md:border-b md:border-[#e8e8e5] md:dark:border-[#2f2f2f] md:pb-4 md:space-y-2.5">
-        <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
-          통계
-        </h1>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col bg-transparent md:bg-white md:dark:bg-[#191919] md:min-h-full">
+      {/* PC 상단 노션 헤더 (전 화면 동일 높이 96px) */}
+      <PcWorkspaceHeader
+        title="통계"
+        className="hidden md:flex"
+        left={
           <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
             <button
               type="button"
@@ -269,105 +296,191 @@ export function StatsPage({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+        }
+        right={
+          tab === 'flow' ? (
+            <>
+              <PcHeaderKpi
+                label="입금"
+                value={formatNumber(activeFlowMonth?.inSum ?? 0)}
+                tone="in"
+              />
+              <PcHeaderKpi
+                label="출금"
+                value={formatNumber(activeFlowMonth?.outSum ?? 0)}
+                tone="out"
+              />
+              <PcHeaderKpi
+                label="순흐름"
+                value={
+                  (activeFlowMonth?.net ?? 0) > 0
+                    ? `+${formatNumber(activeFlowMonth?.net ?? 0)}`
+                    : formatNumber(activeFlowMonth?.net ?? 0)
+                }
+                tone={(activeFlowMonth?.net ?? 0) >= 0 ? 'positive' : 'negative'}
+              />
+              <PcHeaderKpi label="잔액" value={formatKrw(totalBalance)} />
+            </>
+          ) : tab === 'annual' ? (
+            <>
+              <PcHeaderKpi label="연간 입금" value={formatNumber(annualMatrix.grandInSum)} tone="in" />
+              <PcHeaderKpi label="연간 출금" value={formatNumber(annualMatrix.grandOutSum)} tone="out" />
+              <PcHeaderKpi label="연말 잔액" value={formatKrw(annualMatrix.grandYearEndBalance)} />
+            </>
+          ) : tab === 'agg' ? (
+            <>
+              <PcHeaderKpi label="입금" value={formatNumber(totalIn)} tone="in" />
+              <PcHeaderKpi label="출금" value={formatNumber(totalOut)} tone="out" />
+              <PcHeaderKpi label="누적 잔액" value={formatKrw(totalBalance)} />
+            </>
+          ) : planView.hasAnySaved ? (
+            <>
+              <PcHeaderKpi label="상민" value={formatNumber(planView.sangmin.remaining)} />
+              <PcHeaderKpi label="은지" value={formatNumber(planView.eunji.remaining)} />
+              <PcHeaderKpi
+                label="공동 입금 예정"
+                value={formatKrw(planView.combinedRemaining)}
+                tone="in"
+              />
+            </>
+          ) : null
+        }
+      />
 
-          <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
-            {(
-              [
-                ['agg', '집계표'],
-                ['annual', '연간 표 (1~12월)'],
-                ['plan', '월 정산'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                className={`px-3 py-1.5 rounded-md cursor-pointer transition whitespace-nowrap ${
-                  tab === key
-                    ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                    : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+      {/* PC 서브 툴바: 4개 탭 + 자산 범위 필터(통장/투자 분리) */}
+      <div className="hidden md:flex px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] items-center justify-between gap-3 shrink-0">
+        <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
+          {(
+            [
+              ['flow', '현금흐름'],
+              ['agg', '집계표'],
+              ['annual', '연간 표 (1~12월)'],
+              ['plan', '월 정산'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`px-3 py-1 rounded-md cursor-pointer transition whitespace-nowrap ${
+                tab === key
+                  ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                  : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {tab !== 'plan' && (
+            <AssetScopeToggle scope={scope} codeMaster={codeMaster} onChange={setScope} />
+          )}
+          {isAnnual && (
+            <button
+              type="button"
+              onClick={handleExportAnnualCsv}
+              className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>엑셀(CSV)</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* 모바일 연월 이동 바 */}
+      {/* 모바일 연월/연도 이동 바 */}
       <div className="md:hidden bg-white dark:bg-[#1c1c1e] px-4 py-2.5 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between">
         <button
           type="button"
-          aria-label="이전 달"
-          onClick={onPrevMonth}
+          aria-label={isAnnual ? '이전 연도' : '이전 달'}
+          onClick={isAnnual ? (onPrevYear ?? onPrevMonth) : onPrevMonth}
           className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
         <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
-          {year}년 {month}월
+          {isAnnual ? `${year}년` : `${year}년 ${month}월`}
         </span>
         <button
           type="button"
-          aria-label="다음 달"
-          onClick={onNextMonth}
+          aria-label={isAnnual ? '다음 연도' : '다음 달'}
+          onClick={isAnnual ? (onNextYear ?? onNextMonth) : onNextMonth}
           className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
         >
           <ChevronRight className="w-5 h-5" />
         </button>
       </div>
 
-      {/* 모바일 집계표 | 월 정산 세그먼트 */}
-      <div className="md:hidden bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e]">
-        <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setTab('agg')}
-            className={`py-1.5 rounded-[10px] cursor-pointer transition ${
-              tab !== 'plan'
-                ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
-                : 'text-[#636366] dark:text-[#98989d]'
-            }`}
-          >
-            집계표
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('plan')}
-            className={`py-1.5 rounded-[10px] cursor-pointer transition ${
-              tab === 'plan'
-                ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
-                : 'text-[#636366] dark:text-[#98989d]'
-            }`}
-          >
-            월 정산
-          </button>
+      {/* 모바일 4탭 + 자산 범위 분리 */}
+      <div className="md:hidden bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] space-y-2">
+        <div className="grid grid-cols-4 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-[11px] font-semibold">
+          {(
+            [
+              ['flow', '현금흐름'],
+              ['agg', '집계표'],
+              ['annual', '연간 표'],
+              ['plan', '월 정산'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
+                tab === key
+                  ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                  : 'text-[#636366] dark:text-[#98989d]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+
+        {tab !== 'plan' && (
+          <AssetScopeToggle scope={scope} codeMaster={codeMaster} onChange={setScope} compact />
+        )}
       </div>
 
-      <div className="p-4 md:p-0 space-y-4">
-        {tab === 'annual' ? (
+      <div
+        className={`p-4 md:px-6 md:py-5 w-full md:mx-auto space-y-4 ${
+          isAnnual ? 'md:max-w-[1440px]' : 'md:max-w-6xl'
+        }`}
+      >
+        {tab === 'flow' ? (
+          <CashFlowDashboard
+            year={year}
+            month={month}
+            scope={scope}
+            onChangeScope={setScope}
+            aggRows={aggRows}
+            allAggRows={allActiveAggRows}
+            annualCashFlow={annualCashFlow}
+            onSelectMonth={(nextMonth) => onSelectMonth?.(nextMonth)}
+          />
+        ) : tab === 'annual' ? (
           <div className="space-y-3">
-            {/* 연간 표 보기 모드 & 엑셀 내보내기 */}
+            {/* 연간 표 보기 모드 */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
+              <div className="inline-flex flex-wrap bg-[#e5e5ea] md:bg-[#f1f1ef] dark:bg-[#2c2c2e] md:dark:bg-[#2a2a2a] p-0.5 rounded-xl md:rounded-lg text-[11px] md:text-xs font-medium">
                 {(
                   [
                     ['balance', '월말 잔액'],
                     ['in', '월별 입금'],
                     ['out', '월별 출금'],
-                    ['detail', '월별 입·출·잔액'],
+                    ['detail', '입·출·잔액'],
                   ] as const
                 ).map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setAnnualMode(key)}
-                    className={`px-3 py-1.5 rounded-md cursor-pointer transition whitespace-nowrap ${
+                    className={`px-2.5 md:px-3 py-1.5 rounded-[9px] md:rounded-md cursor-pointer transition whitespace-nowrap ${
                       annualMode === key
-                        ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                        : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                        ? 'bg-white dark:bg-[#404040] text-[#1c1c1e] md:text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                        : 'text-[#636366] md:text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
                     }`}
                   >
                     {label}
@@ -378,10 +491,10 @@ export function StatsPage({
               <button
                 type="button"
                 onClick={handleExportAnnualCsv}
-                className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+                className="md:hidden px-3 py-1.5 rounded-xl border border-[#e5e5ea] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>엑셀(CSV) 내보내기</span>
+                <span>CSV</span>
               </button>
             </div>
 

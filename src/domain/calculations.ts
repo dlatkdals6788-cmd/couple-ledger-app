@@ -410,6 +410,151 @@ export function calculateAnnualAccountMatrix(
 }
 
 /**
+ * 자산 범위 필터 (통장 vs 투자 분리 조회)
+ */
+export type AssetScope = 'all' | 'bank' | 'invest';
+
+export function isInvestmentAccount(account: CodeMasterItem): boolean {
+  return (
+    account.code.toUpperCase() === 'F' ||
+    /투자|주식|etf|펀드|연금|코인|증권/i.test(account.name)
+  );
+}
+
+export function filterAccountsByScope(
+  codeMaster: readonly CodeMasterItem[],
+  scope: AssetScope,
+): CodeMasterItem[] {
+  if (scope === 'all') return [...codeMaster];
+  if (scope === 'invest') return codeMaster.filter((a) => isInvestmentAccount(a));
+  return codeMaster.filter((a) => !isInvestmentAccount(a));
+}
+
+export interface ScopedCashFlowMonth {
+  month: number;
+  inSum: number;
+  outSum: number;
+  net: number;
+  endingBalance: number;
+  hasActivity: boolean;
+}
+
+export interface ScopedAnnualCashFlowResult {
+  year: number;
+  scope: AssetScope;
+  months: ScopedCashFlowMonth[];
+  annualInSum: number;
+  annualOutSum: number;
+  annualNet: number;
+  latestRealizedBalance: number;
+  startOfYearBalance: number;
+}
+
+/**
+ * 선택한 자산 범위(전체 / 통장 / 투자) 기준 1~12월 현금흐름 집계
+ * - 동일 범위 내부 이체는 상쇄하고, 범위 경계를 넘나드는 이체(예: 저금통장 → 투자)는 유입/유출로 반영
+ * - 미도래(거래/기초잔액 없는) 월은 hasActivity=false, endingBalance=0으로 반환
+ */
+export function calculateScopedAnnualCashFlow(
+  entries: readonly JournalEntry[],
+  codeMaster: readonly CodeMasterItem[],
+  year: number,
+  scope: AssetScope,
+  openingBalances: readonly OpeningBalanceItem[] = [],
+): ScopedAnnualCashFlowResult {
+  const scopedAccounts = filterAccountsByScope(codeMaster, scope);
+  const scopeSet = new Set(scopedAccounts.map((a) => a.code));
+
+  const transferLegsByGroup = new Map<string, JournalEntry[]>();
+  for (const e of entries) {
+    if (!e.transferGroupId) continue;
+    const list = transferLegsByGroup.get(e.transferGroupId);
+    if (list) list.push(e);
+    else transferLegsByGroup.set(e.transferGroupId, [e]);
+  }
+
+  // 전체 원장 기준 거래/기초잔액 발생 월 (연간 표와 동일 기준 유지)
+  const monthHasActivity: boolean[] = Array(13).fill(false);
+  for (const e of entries) {
+    if (e.year === year && e.month >= 1 && e.month <= 12) {
+      monthHasActivity[e.month] = true;
+    }
+  }
+  for (const op of openingBalances) {
+    if (op.year === year && op.month >= 1 && op.month <= 12) {
+      monthHasActivity[op.month] = true;
+    }
+  }
+
+  const startOfYearBalance = scopedAccounts.reduce(
+    (sum, acc) => sum + calculateAccountBalanceUpTo(entries, acc.code, year - 1, 12, openingBalances),
+    0,
+  );
+
+  const months: ScopedCashFlowMonth[] = [];
+  let annualInSum = 0;
+  let annualOutSum = 0;
+  let latestRealizedBalance = startOfYearBalance;
+
+  for (let m = 1; m <= 12; m++) {
+    const hasActivity = monthHasActivity[m];
+    if (!hasActivity) {
+      months.push({
+        month: m,
+        inSum: 0,
+        outSum: 0,
+        net: 0,
+        endingBalance: 0,
+        hasActivity: false,
+      });
+      continue;
+    }
+
+    let inSum = 0;
+    let outSum = 0;
+    for (const e of entries) {
+      if (e.year !== year || e.month !== m || !scopeSet.has(e.code)) continue;
+      if (e.transferGroupId) {
+        const legs = transferLegsByGroup.get(e.transferGroupId) ?? [];
+        const counterpartInSameScope = legs.some(
+          (other) => other.id !== e.id && scopeSet.has(other.code),
+        );
+        if (counterpartInSameScope) continue;
+      }
+      inSum += e.deposit;
+      outSum += e.withdraw;
+    }
+
+    const endingBalance = scopedAccounts.reduce(
+      (sum, acc) => sum + calculateAccountBalanceUpTo(entries, acc.code, year, m, openingBalances),
+      0,
+    );
+    annualInSum += inSum;
+    annualOutSum += outSum;
+    latestRealizedBalance = endingBalance;
+    months.push({
+      month: m,
+      inSum,
+      outSum,
+      net: inSum - outSum,
+      endingBalance,
+      hasActivity: true,
+    });
+  }
+
+  return {
+    year,
+    scope,
+    months,
+    annualInSum,
+    annualOutSum,
+    annualNet: annualInSum - annualOutSum,
+    latestRealizedBalance,
+    startOfYearBalance,
+  };
+}
+
+/**
  * B3~N16 PC 월 정산 계산 결과 합계 (남은돈 / 공동통장 입금액)
  */
 export function calculatePcPlanTotals(plan: PcMonthlySettlementPlan): {
