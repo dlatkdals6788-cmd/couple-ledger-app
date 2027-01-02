@@ -168,7 +168,7 @@ describe('가계부 순수 계산 로직 검산', () => {
     expect(dailyB[5].extIn).toBe(0);
   });
 
-  it('1~12월 연간 통장 매트릭스가 월별 집계표 및 합계와 일치한다', () => {
+  it('1~12월 연간 통장 매트릭스는 미실현 월을 0으로 표시하고 거래가 있는 월만 누적잔액을 보여준다', () => {
     const entries = createSeedEntries();
     const matrix = calculateAnnualAccountMatrix(entries, CODE_MASTER_SEED, 2027);
     expect(matrix.year).toBe(2027);
@@ -177,12 +177,46 @@ describe('가계부 순수 계산 로직 검산', () => {
 
     const rowA = matrix.rows.find((r) => r.account.code === 'A');
     expect(rowA?.months[0].endingBalance).toBe(3112000);
+    expect(rowA?.months[0].hasActivity).toBe(true);
+    expect(rowA?.months[1].endingBalance).toBe(5512000);
+    expect(rowA?.months[1].hasActivity).toBe(true);
+    // 3월~12월은 미실현 월 -> 0
+    for (let i = 2; i < 12; i++) {
+      expect(rowA?.months[i].endingBalance).toBe(0);
+      expect(rowA?.months[i].hasActivity).toBe(false);
+      expect(matrix.monthTotals[i].endingBalance).toBe(0);
+    }
     // 2027년 A 입금 합계: 1월(2,500,000 + 12,000) + 2월(2,400,000) = 4,912,000
     expect(rowA?.annualInSum).toBe(4912000);
     expect(rowA?.annualOutSum).toBe(1400000);
+    expect(rowA?.yearEndBalance).toBe(5512000);
     expect(matrix.monthTotals[0].endingBalance).toBe(
       3112000 + 420000 + 173000 + 10000000 + 400000 + 500000,
     );
-    expect(matrix.grandYearEndBalance).toBe(matrix.monthTotals[11].endingBalance);
+    expect(matrix.grandYearEndBalance).toBe(matrix.monthTotals[1].endingBalance);
+
+    // 4월에 A에서 5,000원 출금 시: 3월=0, 4월=5,507,000, 5~12월=0, 연말=5,507,000
+    const withApril = [
+      ...entries,
+      {
+        id: 'apr-test',
+        year: 2027,
+        month: 4,
+        day: 10,
+        code: 'A',
+        deposit: 0,
+        withdraw: 5000,
+        desc: '4월 출금 테스트',
+        memo: '',
+        sortKey: '0410A',
+        transferGroupId: '',
+      },
+    ];
+    const mApr = calculateAnnualAccountMatrix(withApril, CODE_MASTER_SEED, 2027);
+    const rowAApr = mApr.rows.find((r) => r.account.code === 'A');
+    expect(rowAApr?.months[2].endingBalance).toBe(0);
+    expect(rowAApr?.months[3].endingBalance).toBe(5507000);
+    expect(rowAApr?.months[4].endingBalance).toBe(0);
+    expect(rowAApr?.yearEndBalance).toBe(5507000);
   });
 });

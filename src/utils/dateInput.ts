@@ -75,3 +75,21 @@ export function formatPcAmountInput(raw: string): {
     isExpression: false,
   };
 }
+
+/**
+ * 연/월/일에서 delta일 만큼 이동 (월 경계·연도 경계·윤년 자동 처리)
+ */
+export function stepCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+  delta: number,
+): { year: number; month: number; day: number } {
+  const next = new Date(year, month - 1, day + delta);
+  return {
+    year: next.getFullYear(),
+    month: next.getMonth() + 1,
+    day: next.getDate(),
+  };
+}
+

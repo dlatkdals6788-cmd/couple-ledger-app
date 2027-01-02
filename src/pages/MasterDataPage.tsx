@@ -215,12 +215,7 @@ export function MasterDataPage({
     <div className="p-5 space-y-4 text-xs text-[#37352f] dark:text-[#e6e6e4]">
       {/* 상단 제목 */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f]">
-        <div>
-          <h2 className="text-lg font-bold tracking-tight">기준정보 관리</h2>
-          <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
-            통장·기초잔액·월정산 항목·고정지출 기본 항목을 카드별로 선택해 관리합니다. (사용 N 전환 시 과거 내역은 유지됩니다)
-          </p>
-        </div>
+        <h2 className="text-lg font-bold tracking-tight">기준정보 관리</h2>
         <button
           type="button"
           disabled={loading}
@@ -351,7 +346,7 @@ export function MasterDataPage({
             >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-sm">통장 저장</span>
-                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+
               </div>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <input
@@ -441,15 +436,6 @@ export function MasterDataPage({
       {/* 2. 기초잔액 (기본 읽기 전용 잠금으로 실수 수정 방지) */}
       {subTab === 'opening' && (
         <div className="space-y-3">
-          {!openingUnlocked && (
-            <div className="rounded-lg border border-[#e6e0d3] dark:border-[#3e424a] bg-[#f7f7f5] dark:bg-[#262626] px-4 py-3 flex items-center gap-2 text-xs text-[#5a5854] dark:text-[#b8b8b5]">
-              <Lock className="w-4 h-4 shrink-0 opacity-75" />
-              <span>
-                기초잔액은 최초 개시 시점의 기준 금액으로, 실수 수정을 막기 위해 기본 잠금 상태입니다. 꼭 수정이 필요할 때만 오른쪽 <strong>[잠금 해제]</strong>를 눌러 주세요.
-              </span>
-            </div>
-          )}
-
           <div className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] overflow-hidden">
             <div className="px-4 py-2.5 bg-[#f7f7f5] dark:bg-[#262626] border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap justify-between items-center gap-2">
               <span className="font-semibold flex items-center gap-1.5">
@@ -463,7 +449,7 @@ export function MasterDataPage({
                     if (openingUnlocked) setOpeningDraft(null);
                     setOpeningUnlocked((v) => !v);
                   }}
-                  className="px-2.5 py-1 rounded border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] font-medium flex items-center gap-1 cursor-pointer"
+                  className="min-w-[96px] px-2.5 py-1 rounded border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   {openingUnlocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                   {openingUnlocked ? '다시 잠그기' : '잠금 해제'}
@@ -557,7 +543,7 @@ export function MasterDataPage({
             >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-sm">기초잔액 저장</span>
-                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+
               </div>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <select
@@ -740,7 +726,7 @@ export function MasterDataPage({
             >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-sm">월정산 항목 저장</span>
-                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+
               </div>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <label className="space-y-1">
@@ -1017,7 +1003,7 @@ export function MasterDataPage({
             >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-sm">고정지출 세부 항목 저장</span>
-                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+
               </div>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <select

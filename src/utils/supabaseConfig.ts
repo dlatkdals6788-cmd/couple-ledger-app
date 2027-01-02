@@ -1,4 +1,4 @@
-export const APP_VERSION = '2027.01.02-3';
+export { APP_VERSION } from './appVersion';
 
 export interface SavedSupabaseConnection {
   enabled: boolean;

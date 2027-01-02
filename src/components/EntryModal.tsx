@@ -602,9 +602,7 @@ export function EntryModal({
                   <span className="text-[#c92a2a] dark:text-[#ff8787]">
                     올바른 날짜가 아닙니다
                   </span>
-                ) : (
-                  <span className="text-[#9b9a97]">8자리 숫자 입력 예: 20270101</span>
-                )}
+                ) : null}
               </div>
 
               {/* 미니 달력 (항상 6행 × 7열 = 42칸 고정 높이) */}
@@ -625,7 +623,7 @@ export function EntryModal({
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
-                  <span className="text-xs font-semibold tabular-nums">
+                  <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
                     {pickerYear}년 {pad2(pickerMonth)}월
                   </span>
                   <button
@@ -736,9 +734,6 @@ export function EntryModal({
                     >
                       금액 (원)
                     </label>
-                    <span className="text-[10px] text-[#9b9a97]">
-                      수식 가능 예: 15000+3000
-                    </span>
                   </div>
                   <div className="relative flex items-center">
                     <input
@@ -887,10 +882,6 @@ export function EntryModal({
                   <div className="w-full rounded-md bg-[#fff5f5] dark:bg-[#3a1f1f] border border-[#f5c2c0] dark:border-[#632f2f] px-3 py-1.5 text-xs font-medium text-[#c92a2a] dark:text-[#ff8787] truncate">
                     {errorMsg}
                   </div>
-                ) : isEdit && editingEntry?.transferGroupId ? (
-                  <p className="text-[11px] text-[#787774] dark:text-[#9b9a97] truncate">
-                    ※ 이체 내역 수정·삭제 시 연결된 상대 통장 거래(2줄)도 함께 반영됩니다.
-                  </p>
                 ) : null}
               </div>
             </div>
@@ -909,14 +900,13 @@ export function EntryModal({
                   삭제
                 </button>
               )}
-              <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장 · Esc 닫기</span>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3.5 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2b2b2b] hover:bg-[#efefec] dark:hover:bg-[#333333] text-xs font-medium cursor-pointer"
+                className="w-16 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2b2b2b] hover:bg-[#efefec] dark:hover:bg-[#333333] text-xs font-medium cursor-pointer"
               >
                 닫기
               </button>
@@ -925,7 +915,7 @@ export function EntryModal({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSubmit()}
-                className="px-4 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-[#37352f] dark:focus:ring-[#e6e6e4]"
+                className="min-w-[72px] px-4 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-[#37352f] dark:focus:ring-[#e6e6e4]"
               >
                 {submitting ? '저장 중...' : '저장'}
               </button>
@@ -1144,12 +1134,6 @@ export function EntryModal({
               />
             </label>
           </div>
-
-          {isEdit && editingEntry?.transferGroupId && (
-            <p className="text-xs text-[#8e8e93] dark:text-[#98989d] px-1">
-              ※ 이체 내역을 수정·삭제하면 연결된 상대 통장 거래(2줄)도 함께 반영됩니다.
-            </p>
-          )}
 
           {/* 하단 버튼 */}
           <div className="flex gap-2.5 pt-1">

@@ -265,6 +265,7 @@ export interface AnnualMonthCell {
   outSum: number;
   net: number;
   endingBalance: number;
+  hasActivity: boolean;
 }
 
 export interface AnnualAccountRow {
@@ -292,6 +293,20 @@ export function calculateAnnualAccountMatrix(
   year: number,
   openingBalances: readonly OpeningBalanceItem[] = [],
 ): AnnualMatrixResult {
+  // 해당 연도에서 실제 거래(또는 기초잔액)가 발생한 월만 true로 표시
+  const monthHasActivity: boolean[] = Array(13).fill(false);
+  for (const e of entries) {
+    if (e.year === year && e.month >= 1 && e.month <= 12) {
+      monthHasActivity[e.month] = true;
+    }
+  }
+  for (const op of openingBalances) {
+    if (op.year === year && op.month >= 1 && op.month <= 12) {
+      monthHasActivity[op.month] = true;
+    }
+  }
+  const yearHasAnyActivity = monthHasActivity.some(Boolean);
+
   const rows: AnnualAccountRow[] = [];
 
   for (const account of codeMaster) {
@@ -301,6 +316,19 @@ export function calculateAnnualAccountMatrix(
     let hasAnyNonZero = false;
 
     for (let m = 1; m <= 12; m++) {
+      const hasActivity = monthHasActivity[m];
+      if (!hasActivity) {
+        months.push({
+          month: m,
+          inSum: 0,
+          outSum: 0,
+          net: 0,
+          endingBalance: 0,
+          hasActivity: false,
+        });
+        continue;
+      }
+
       let inSum = 0;
       let outSum = 0;
       for (const e of entries) {
@@ -322,8 +350,13 @@ export function calculateAnnualAccountMatrix(
       }
       annualInSum += inSum;
       annualOutSum += outSum;
-      months.push({ month: m, inSum, outSum, net, endingBalance });
+      months.push({ month: m, inSum, outSum, net, endingBalance, hasActivity: true });
     }
+
+    const yearEndBalance = yearHasAnyActivity
+      ? calculateAccountBalanceUpTo(entries, account.code, year, 12, openingBalances)
+      : 0;
+    if (yearEndBalance !== 0) hasAnyNonZero = true;
 
     if (account.active !== false || hasAnyNonZero) {
       rows.push({
@@ -332,21 +365,24 @@ export function calculateAnnualAccountMatrix(
         annualInSum,
         annualOutSum,
         annualNet: annualInSum - annualOutSum,
-        yearEndBalance: months[11]?.endingBalance ?? 0,
+        yearEndBalance,
       });
     }
   }
 
   const monthTotals: AnnualMonthCell[] = [];
   for (let m = 1; m <= 12; m++) {
+    const hasActivity = monthHasActivity[m];
     let inSum = 0;
     let outSum = 0;
     let endingBalance = 0;
-    for (const row of rows) {
-      const cell = row.months[m - 1];
-      inSum += cell.inSum;
-      outSum += cell.outSum;
-      endingBalance += cell.endingBalance;
+    if (hasActivity) {
+      for (const row of rows) {
+        const cell = row.months[m - 1];
+        inSum += cell.inSum;
+        outSum += cell.outSum;
+        endingBalance += cell.endingBalance;
+      }
     }
     monthTotals.push({
       month: m,
@@ -354,6 +390,7 @@ export function calculateAnnualAccountMatrix(
       outSum,
       net: inSum - outSum,
       endingBalance,
+      hasActivity,
     });
   }
 

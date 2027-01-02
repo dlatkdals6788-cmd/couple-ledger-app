@@ -162,9 +162,6 @@ export function SettingsPage({
         <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
           설정
         </h1>
-        <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-1">
-          화면 테마, Supabase DB 연결 및 테스트 더미 모드 전환, 데이터 백업·엑셀(CSV) 내보내기를 관리합니다.
-        </p>
       </div>
 
       {/* 화면 테마 선택 (일반 모드 / 다크 모드) */}
@@ -249,11 +246,6 @@ export function SettingsPage({
                   더미 모드 (테스트)
                 </button>
               </div>
-              <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed px-0.5">
-                {demoPreviewMode
-                  ? '지금은 테스트용 가짜 데이터로 동작하며, 실제 DB는 안전하게 보존됩니다.'
-                  : '비밀번호를 다시 입력하지 않고도 언제든 테스트용 더미 모드로 전환해 볼 수 있습니다.'}
-              </p>
             </div>
           )}
 
@@ -516,9 +508,6 @@ export function SettingsPage({
                 >
                   {sbConnecting ? '로그인 및 DB 연결 중...' : 'Supabase DB 로그인 연결'}
                 </button>
-                <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
-                  비밀번호는 저장되지 않으며, 연결 키는 이 기기 브라우저에만 보관됩니다.
-                </p>
               </div>
             </>
           ) : (
@@ -560,17 +549,6 @@ export function SettingsPage({
                   <span>PC 즐겨찾기용 빠른 로그인 링크 복사 (이메일 포함)</span>
                 </button>
               )}
-              <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed space-y-0.5">
-                <p>※ 공유·즐겨찾기 링크에는 비밀번호가 절대 포함되지 않습니다.</p>
-                <p>• PC 웹 즐겨찾기: 위 링크를 주소창에 붙여넣어 북마크해 두면 다음부터 비밀번호만 입력해 바로 로그인</p>
-                <p>• 처음 설치(아이폰): 카톡 링크를 사파리로 연 뒤 바로 [공유 → 홈 화면에 추가] → 홈 화면 앱 열어서 로그인</p>
-                <p>• 이미 앱이 있다면: 카톡 링크 복사 → 홈 화면 앱 [설정] → [복사한 링크 자동 붙여넣기]</p>
-                <p>
-                  {supabaseConfig.sessionOnly
-                    ? '• 현재 회사·공용 PC 모드(창 닫으면 자동 로그아웃)가 켜져 있습니다.'
-                    : '• 현재 개인 기기 모드로 자동 로그인 유지 중입니다.'}
-                </p>
-              </div>
             </div>
           )}
         </div>
@@ -847,9 +825,6 @@ export function SettingsPage({
             <div className="text-sm font-semibold text-[#37352f] dark:text-[#e6e6e4]">
               수정설계서 작성기 (차수 관리)
             </div>
-            <p className="text-[11px] text-[#787774] dark:text-[#9b9a97] mt-0.5 leading-relaxed">
-              PC·모바일 표준 구역별로 수정사항을 차수(제1차, 제2차…)로 정리하고, 토큰을 아끼는 압축 설계서를 한 번에 복사할 수 있습니다.
-            </p>
           </div>
           <a
             href="./spec-studio.html"

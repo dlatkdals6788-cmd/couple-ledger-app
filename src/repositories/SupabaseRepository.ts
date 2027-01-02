@@ -323,14 +323,19 @@ export class SupabaseRepository implements LedgerRepository {
     entries: JournalEntry[];
     pcMonthlyPlans: PcMonthlySettlementPlan[];
     openingBalances: OpeningBalanceItem[];
+    planItemMasters: PlanItemMaster[];
+    codeDetails: CodeDetailItem[];
   }> {
-    const [codeMaster, entries, pcMonthlyPlans, openingBalances] = await Promise.all([
-      this.getCodeMaster(),
-      this.getEntries(),
-      this.getPcMonthlyPlans(),
-      this.getOpeningBalances(),
-    ]);
-    return { codeMaster, entries, pcMonthlyPlans, openingBalances };
+    const [codeMaster, entries, pcMonthlyPlans, openingBalances, planItemMasters, codeDetails] =
+      await Promise.all([
+        this.getCodeMaster(),
+        this.getEntries(),
+        this.getPcMonthlyPlans(),
+        this.getOpeningBalances(),
+        this.getPlanItemMasters().catch(() => [] as PlanItemMaster[]),
+        this.getCodeDetails().catch(() => [] as CodeDetailItem[]),
+      ]);
+    return { codeMaster, entries, pcMonthlyPlans, openingBalances, planItemMasters, codeDetails };
   }
 
   async getCodeMaster(): Promise<readonly CodeMasterItem[]> {

@@ -342,7 +342,7 @@ export function AssetsPage({
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
-                    <span className="px-2 text-xs font-semibold tabular-nums whitespace-nowrap">
+                    <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
                       {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
                     </span>
                     <button
@@ -470,7 +470,7 @@ export function AssetsPage({
                       </div>
                     </div>
                     <span className="text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
-                      총 {filteredDesktopEntries.length}건 · 행을 클릭하면 수정할 수 있습니다
+                      총 {filteredDesktopEntries.length}건
                     </span>
                   </div>
 
@@ -584,9 +584,6 @@ export function AssetsPage({
 
               {detailTab === 'monthly' && (
                 <div className="flex-1 min-h-0 rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-col overflow-hidden bg-white dark:bg-[#1e1e1e]">
-                  <div className="px-4 py-2 bg-[#f7f7f5] dark:bg-[#252525] border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[11px] text-[#787774] dark:text-[#9b9a97] shrink-0">
-                    월을 클릭하면 해당 월의 일일 원장 내역으로 바로 이동합니다.
-                  </div>
                   <div className="flex-1 overflow-auto">
                     <table className="w-full text-xs border-collapse">
                       <thead className="sticky top-0 z-10 bg-[#f7f7f5] dark:bg-[#252525] border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[#787774] dark:text-[#9b9a97] font-medium">
@@ -634,9 +631,6 @@ export function AssetsPage({
 
               {detailTab === 'yearly' && (
                 <div className="flex-1 min-h-0 rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-col overflow-hidden bg-white dark:bg-[#1e1e1e]">
-                  <div className="px-4 py-2 bg-[#f7f7f5] dark:bg-[#252525] border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[11px] text-[#787774] dark:text-[#9b9a97] shrink-0">
-                    연도를 클릭하면 해당 연도의 월별 요약으로 이동합니다.
-                  </div>
                   <div className="flex-1 overflow-auto">
                     <table className="w-full text-xs border-collapse">
                       <thead className="sticky top-0 z-10 bg-[#f7f7f5] dark:bg-[#252525] border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[#787774] dark:text-[#9b9a97] font-medium">
@@ -820,7 +814,7 @@ export function AssetsPage({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <span className="text-sm font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
+          <span className="w-28 text-center text-sm font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
             {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
           </span>
           <button
@@ -896,9 +890,6 @@ export function AssetsPage({
       <div className="p-4 space-y-3">
         {detailTab === 'daily' && (
           <>
-            <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] px-1">
-              거래를 누르면 가계부 입력(수정·삭제) 화면이 열립니다
-            </p>
             {uniqueDaysDesc.length === 0 ? (
               <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] py-12 text-center text-xs text-[#8e8e93] dark:text-[#98989d]">
                 {detailYear}년 {detailMonth}월에 거래 내역이 없습니다.
@@ -997,9 +988,6 @@ export function AssetsPage({
 
         {detailTab === 'monthly' && (
           <>
-            <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] px-1">
-              {detailYear}년 월을 누르면 해당 월 일일 내역으로 이동합니다
-            </p>
             <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
               {monthlyRows.map((row) => (
                 <button
@@ -1038,9 +1026,6 @@ export function AssetsPage({
 
         {detailTab === 'yearly' && (
           <>
-            <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] px-1">
-              연도를 누르면 해당 연도 월별 화면으로 이동합니다
-            </p>
             <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
               {yearlyRows.map((row) => (
                 <button

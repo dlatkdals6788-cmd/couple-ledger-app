@@ -21,6 +21,8 @@ interface LedgerCalendarPageProps {
   onNextMonth: () => void;
   onSelectDay: (day: number) => void;
   onChangeDay?: (day: number) => void;
+  onPrevDay?: () => void;
+  onNextDay?: () => void;
   onAddNew?: () => void;
   onEditEntry?: (entry: JournalEntry) => void;
 }
@@ -45,6 +47,8 @@ export function LedgerCalendarPage({
   onNextMonth,
   onSelectDay,
   onChangeDay,
+  onPrevDay,
+  onNextDay,
   onAddNew,
   onEditEntry,
 }: LedgerCalendarPageProps) {
@@ -113,10 +117,11 @@ export function LedgerCalendarPage({
 
     return (
       <div className="h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
-        {/* 상단 노션 헤더 바 (중복 새 거래 입력 버튼 제거) */}
-        <header className="px-6 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-bold tracking-tight">가계부</h1>
+        {/* 상단 노션 헤더 바: 제목 1줄 + 컨트롤/KPI 2번째 줄 */}
+        <header className="px-6 py-3.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] space-y-2.5 shrink-0">
+          <h1 className="text-xl font-bold tracking-tight">가계부</h1>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
               <button
                 type="button"
@@ -126,7 +131,7 @@ export function LedgerCalendarPage({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="px-2.5 text-xs font-semibold tabular-nums whitespace-nowrap">
+              <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
                 {year}년 {month}월
               </span>
               <button
@@ -138,29 +143,26 @@ export function LedgerCalendarPage({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-            <span className="hidden lg:inline text-[11px] text-[#9b9a97]">
-              휠 스크롤로 월 이동
-            </span>
-          </div>
 
-          <div className="flex items-center gap-4 text-xs tabular-nums">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#787774] dark:text-[#9b9a97]">입금</span>
-              <span className="font-bold text-[#1c7ed6] dark:text-[#74c0fc]">
-                {formatNumber(flow.inSum)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#787774] dark:text-[#9b9a97]">출금</span>
-              <span className="font-bold text-[#c92a2a] dark:text-[#ff8787]">
-                {formatNumber(flow.outSum)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[#787774] dark:text-[#9b9a97]">합계</span>
-              <span className="font-bold text-[#37352f] dark:text-white">
-                {formatNumber(flow.net)}
-              </span>
+            <div className="flex items-center gap-4 text-xs tabular-nums">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#787774] dark:text-[#9b9a97]">입금</span>
+                <span className="font-bold text-[#1c7ed6] dark:text-[#74c0fc]">
+                  {formatNumber(flow.inSum)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#787774] dark:text-[#9b9a97]">출금</span>
+                <span className="font-bold text-[#c92a2a] dark:text-[#ff8787]">
+                  {formatNumber(flow.outSum)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[#787774] dark:text-[#9b9a97]">합계</span>
+                <span className="font-bold text-[#37352f] dark:text-white">
+                  {formatNumber(flow.net)}
+                </span>
+              </div>
             </div>
           </div>
         </header>
@@ -319,18 +321,16 @@ export function LedgerCalendarPage({
                   <button
                     type="button"
                     aria-label="이전 날짜"
-                    disabled={safeDay <= 1}
-                    onClick={() => handleDayStep(safeDay - 1)}
-                    className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] disabled:opacity-30 cursor-pointer"
+                    onClick={() => (onPrevDay ? onPrevDay() : handleDayStep(safeDay - 1))}
+                    className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     aria-label="다음 날짜"
-                    disabled={safeDay >= daysInMonth}
-                    onClick={() => handleDayStep(safeDay + 1)}
-                    className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] disabled:opacity-30 cursor-pointer"
+                    onClick={() => (onNextDay ? onNextDay() : handleDayStep(safeDay + 1))}
+                    className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -462,7 +462,7 @@ export function LedgerCalendarPage({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-        <span className="text-base font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
+        <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
           {year}년 {month}월
         </span>
         <button

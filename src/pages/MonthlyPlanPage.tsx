@@ -493,17 +493,12 @@ export function MonthlyPlanPage({
 
   return (
     <div className="p-4 md:p-6 space-y-5 text-[#37352f] dark:text-[#e6e6e4]">
-      {/* 상단 헤더 (연월 이동 바를 제목 아래 줄로 정렬) */}
-      <div className="border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4 space-y-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">월정산</h1>
-          <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
-            공동통장 입금 전 상민·은지 월 정산을 입력하면 모바일 통계(읽기 전용)에 즉시 반영됩니다. (Enter: 다음 항목 이동)
-          </p>
-        </div>
+      {/* 상단 헤더 (제목 1줄 + 연월/액션 2번째 줄) */}
+      <div className="border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4 space-y-2.5">
+        <h1 className="text-xl font-bold tracking-tight">월정산</h1>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
+          <div className="flex items-center gap-0.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
             <button
               type="button"
               aria-label="이전 달"
@@ -512,7 +507,7 @@ export function MonthlyPlanPage({
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-2.5 text-xs font-semibold tabular-nums whitespace-nowrap">
+            <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
               {year}년 {month}월
             </span>
             <button
@@ -530,7 +525,7 @@ export function MonthlyPlanPage({
               type="button"
               disabled={loading || copyingPrev}
               onClick={() => void handleCopyPrevMonth()}
-              className="px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-w-[136px] px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Copy className="w-3.5 h-3.5 opacity-75" />
               {copyingPrev ? '불러오는 중...' : '전월 전체 불러오기'}
@@ -539,7 +534,7 @@ export function MonthlyPlanPage({
               type="button"
               disabled={loading}
               onClick={() => void loadMonthData()}
-              className="px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-w-[82px] px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${loading ? 'animate-spin' : ''}`} />
               새로고침
@@ -548,7 +543,7 @@ export function MonthlyPlanPage({
               type="button"
               disabled={saving || loading}
               onClick={() => void handleSave()}
-              className="px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-w-[82px] px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {dirty && (
                 <span

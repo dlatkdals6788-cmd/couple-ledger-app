@@ -4,6 +4,7 @@ import {
   formatYyyyMmDd,
   parseYyyyMmDd,
   sanitizeDateDigits,
+  stepCalendarDate,
 } from '../../utils/dateInput';
 
 describe('dateInput PC 날짜·금액 입력 헬퍼 검증', () => {
@@ -49,5 +50,12 @@ describe('dateInput PC 날짜·금액 입력 헬퍼 검증', () => {
       evaluated: 36000,
       isExpression: true,
     });
+  });
+
+  it('stepCalendarDate: 월 경계·연도 경계·윤년을 넘어 날짜를 이동한다', () => {
+    expect(stepCalendarDate(2027, 1, 1, -1)).toEqual({ year: 2026, month: 12, day: 31 });
+    expect(stepCalendarDate(2026, 12, 31, 1)).toEqual({ year: 2027, month: 1, day: 1 });
+    expect(stepCalendarDate(2027, 3, 1, -1)).toEqual({ year: 2027, month: 2, day: 28 });
+    expect(stepCalendarDate(2024, 3, 1, -1)).toEqual({ year: 2024, month: 2, day: 29 });
   });
 });

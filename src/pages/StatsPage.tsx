@@ -5,13 +5,19 @@ import {
   calculatePcPlanTotals,
   calculateStatsAggregation,
 } from '../domain/calculations';
-import { groupMobilePlanItems } from '../domain/planUtils';
+import { groupMobilePlanItems, isPlanItemActiveForYm } from '../domain/planUtils';
 import type {
   CodeMasterItem,
   JournalEntry,
   OpeningBalanceItem,
+  PcMonthlyPlanItem,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
+import {
+  resolveCodeName,
+  type CodeDetailItem,
+  type PlanItemMaster,
+} from '../types/master';
 import { formatKrw, formatNumber } from '../utils/format';
 
 interface StatsPageProps {
@@ -21,6 +27,8 @@ interface StatsPageProps {
   entries: readonly JournalEntry[];
   openingBalances: readonly OpeningBalanceItem[];
   pcPlans: readonly PcMonthlySettlementPlan[];
+  planItemMasters?: readonly PlanItemMaster[];
+  codeDetails?: readonly CodeDetailItem[];
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onPrevYear?: () => void;
@@ -52,6 +60,8 @@ export function StatsPage({
   entries,
   openingBalances,
   pcPlans,
+  planItemMasters = [],
+  codeDetails = [],
   onPrevMonth,
   onNextMonth,
   onPrevYear,
@@ -80,10 +90,56 @@ export function StatsPage({
     [entries, codeMaster, year, openingBalances],
   );
 
-  const matchedPlan = pcPlans.find((p) => p.year === year && p.month === month);
-  const hasPlanData = Boolean(
-    matchedPlan && (matchedPlan.sangmin.length > 0 || matchedPlan.eunji.length > 0),
-  );
+  // 월정산 읽기 전용 데이터: 저장된 값이 없어도 항목 템플릿(금액 빈칸)을 항상 표시
+  const planView = useMemo(() => {
+    const matched = pcPlans.find((p) => p.year === year && p.month === month);
+    const buildTemplateForOwner = (owner: '상민' | '은지'): PcMonthlyPlanItem[] => {
+      const fromMaster = planItemMasters
+        .filter((m) => m.ownerName === owner && m.mobileVisible && isPlanItemActiveForYm(m, year, month))
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.itemCode.localeCompare(b.itemCode));
+
+      if (fromMaster.length > 0) {
+        return fromMaster.map((m) => {
+          const grpDetail = codeDetails.find(
+            (d) => d.groupCode === 'MOBILE_GROUP' && d.code === m.mobileGroupCode,
+          );
+          return {
+            label: m.itemName,
+            amount: 0,
+            itemCode: m.itemCode,
+            mobileGroupCode: m.mobileGroupCode,
+            mobileGroupName:
+              resolveCodeName(codeDetails, 'MOBILE_GROUP', m.mobileGroupCode) || m.mobileGroupCode,
+            mobileGroupSortOrder: grpDetail?.sortOrder ?? 99,
+            calcTypeCode: m.calcTypeCode,
+          };
+        });
+      }
+
+      // 더미 모드 등 마스터가 비어 있으면 가장 최근 저장된 정산의 항목 구조를 참고
+      const latestPlan = [...pcPlans]
+        .sort((a, b) => b.year - a.year || b.month - a.month)
+        .find((p) => (owner === '상민' ? p.sangmin.length > 0 : p.eunji.length > 0));
+      if (!latestPlan) return [];
+      const src = owner === '상민' ? latestPlan.sangmin : latestPlan.eunji;
+      return src.map((item) => ({ ...item, amount: 0 }));
+    };
+
+    const sangminSaved = Boolean(matched && matched.sangmin.length > 0);
+    const eunjiSaved = Boolean(matched && matched.eunji.length > 0);
+    const sangminItems = sangminSaved ? matched!.sangmin : buildTemplateForOwner('상민');
+    const eunjiItems = eunjiSaved ? matched!.eunji : buildTemplateForOwner('은지');
+    const totals = matched
+      ? calculatePcPlanTotals(matched)
+      : { sangminRemaining: 0, eunjiRemaining: 0, combinedRemaining: 0 };
+
+    return {
+      sangmin: { items: sangminItems, hasSaved: sangminSaved, remaining: totals.sangminRemaining },
+      eunji: { items: eunjiItems, hasSaved: eunjiSaved, remaining: totals.eunjiRemaining },
+      hasAnySaved: sangminSaved || eunjiSaved,
+      combinedRemaining: totals.combinedRemaining,
+    };
+  }, [pcPlans, planItemMasters, codeDetails, year, month]);
 
   const handleExportAnnualCsv = () => {
     const lines: string[] = [];
@@ -185,12 +241,13 @@ export function StatsPage({
         isAnnual ? 'md:max-w-[1440px]' : 'md:max-w-6xl'
       }`}
     >
-      {/* PC 상단 노션 헤더 */}
-      <div className="hidden md:flex md:flex-wrap md:items-center md:justify-between md:gap-3 md:border-b md:border-[#e8e8e5] md:dark:border-[#2f2f2f] md:pb-4">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
-            통계
-          </h1>
+      {/* PC 상단 노션 헤더: 제목 1줄 + 컨트롤 2번째 줄 */}
+      <div className="hidden md:block md:border-b md:border-[#e8e8e5] md:dark:border-[#2f2f2f] md:pb-4 md:space-y-2.5">
+        <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
+          통계
+        </h1>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
             <button
               type="button"
@@ -200,7 +257,7 @@ export function StatsPage({
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-2.5 text-xs font-semibold tabular-nums whitespace-nowrap text-[#37352f] dark:text-[#e6e6e4]">
+            <span className="w-24 text-center text-xs font-semibold tabular-nums whitespace-nowrap text-[#37352f] dark:text-[#e6e6e4]">
               {isAnnual ? `${year}년` : `${year}년 ${month}월`}
             </span>
             <button
@@ -212,29 +269,29 @@ export function StatsPage({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-        </div>
 
-        <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
-          {(
-            [
-              ['agg', '집계표'],
-              ['annual', '연간 표 (1~12월)'],
-              ['plan', '월 정산'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={`px-3 py-1.5 rounded-md cursor-pointer transition whitespace-nowrap ${
-                tab === key
-                  ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                  : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+          <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
+            {(
+              [
+                ['agg', '집계표'],
+                ['annual', '연간 표 (1~12월)'],
+                ['plan', '월 정산'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`px-3 py-1.5 rounded-md cursor-pointer transition whitespace-nowrap ${
+                  tab === key
+                    ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                    : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -248,7 +305,7 @@ export function StatsPage({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-        <span className="text-base font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
+        <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
           {year}년 {month}월
         </span>
         <button
@@ -318,19 +375,14 @@ export function StatsPage({
                 ))}
               </div>
 
-              <div className="flex items-center gap-3">
-                <span className="text-[11px] text-[#787774] dark:text-[#9b9a97]">
-                  월 칸을 클릭하면 해당 월 집계표로 이동합니다.
-                </span>
-                <button
-                  type="button"
-                  onClick={handleExportAnnualCsv}
-                  className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>엑셀(CSV) 내보내기</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleExportAnnualCsv}
+                className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>엑셀(CSV) 내보내기</span>
+              </button>
             </div>
 
             {annualMode !== 'detail' ? (
@@ -384,8 +436,9 @@ export function StatsPage({
                                   : annualMode === 'in'
                                     ? cell.inSum
                                     : cell.outSum;
+                              const isUnrealized = !cell.hasActivity && annualMode === 'balance';
                               const colorClass =
-                                value === 0
+                                isUnrealized || value === 0
                                   ? 'text-[#b4b4b0] dark:text-[#5d6068]'
                                   : annualMode === 'in'
                                     ? 'text-[#1c7ed6] dark:text-[#74c0fc] font-medium'
@@ -402,7 +455,11 @@ export function StatsPage({
                                     onClick={() => handleJumpToMonth(cell.month)}
                                     className={`cursor-pointer hover:underline ${colorClass}`}
                                   >
-                                    {value === 0 ? '-' : formatNumber(value)}
+                                    {annualMode === 'balance'
+                                      ? formatNumber(value)
+                                      : value === 0
+                                        ? '0'
+                                        : formatNumber(value)}
                                   </button>
                                 </td>
                               );
@@ -426,18 +483,21 @@ export function StatsPage({
                               : annualMode === 'in'
                                 ? tot.inSum
                                 : tot.outSum;
+                          const muted = val === 0 || (!tot.hasActivity && annualMode === 'balance');
                           return (
                             <td
                               key={tot.month}
                               className={`py-3 px-2.5 text-right whitespace-nowrap ${
-                                annualMode === 'in'
-                                  ? 'text-[#1c7ed6] dark:text-[#74c0fc]'
-                                  : annualMode === 'out'
-                                    ? 'text-[#c92a2a] dark:text-[#ff8787]'
-                                    : 'text-[#37352f] dark:text-white'
+                                muted
+                                  ? 'text-[#b4b4b0] dark:text-[#5d6068] font-medium'
+                                  : annualMode === 'in'
+                                    ? 'text-[#1c7ed6] dark:text-[#74c0fc]'
+                                    : annualMode === 'out'
+                                      ? 'text-[#c92a2a] dark:text-[#ff8787]'
+                                      : 'text-[#37352f] dark:text-white'
                               }`}
                             >
-                              {val === 0 ? '-' : formatNumber(val)}
+                              {formatNumber(val)}
                             </td>
                           );
                         })}
@@ -509,6 +569,7 @@ export function StatsPage({
                     <tbody className="divide-y divide-[#efefec] dark:divide-[#2c2c2e]">
                       {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => {
                         const tot = annualMatrix.monthTotals[m - 1];
+                        const mutedBal = !tot.hasActivity;
                         return (
                           <tr
                             key={m}
@@ -522,25 +583,59 @@ export function StatsPage({
                               const c = r.months[m - 1];
                               return (
                                 <Fragment key={`${r.account.code}-${m}`}>
-                                  <td className="py-2 px-2 text-right whitespace-nowrap text-[#1c7ed6] dark:text-[#74c0fc]">
-                                    {c.inSum === 0 ? '-' : formatNumber(c.inSum)}
+                                  <td
+                                    className={`py-2 px-2 text-right whitespace-nowrap ${
+                                      c.inSum === 0
+                                        ? 'text-[#b4b4b0] dark:text-[#5d6068]'
+                                        : 'text-[#1c7ed6] dark:text-[#74c0fc]'
+                                    }`}
+                                  >
+                                    {formatNumber(c.inSum)}
                                   </td>
-                                  <td className="py-2 px-2 text-right whitespace-nowrap text-[#c92a2a] dark:text-[#ff8787]">
-                                    {c.outSum === 0 ? '-' : formatNumber(c.outSum)}
+                                  <td
+                                    className={`py-2 px-2 text-right whitespace-nowrap ${
+                                      c.outSum === 0
+                                        ? 'text-[#b4b4b0] dark:text-[#5d6068]'
+                                        : 'text-[#c92a2a] dark:text-[#ff8787]'
+                                    }`}
+                                  >
+                                    {formatNumber(c.outSum)}
                                   </td>
-                                  <td className="py-2 px-2 text-right whitespace-nowrap font-semibold border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
-                                    {c.endingBalance === 0 ? '-' : formatNumber(c.endingBalance)}
+                                  <td
+                                    className={`py-2 px-2 text-right whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f] ${
+                                      !c.hasActivity || c.endingBalance === 0
+                                        ? 'text-[#b4b4b0] dark:text-[#5d6068]'
+                                        : 'font-semibold'
+                                    }`}
+                                  >
+                                    {formatNumber(c.endingBalance)}
                                   </td>
                                 </Fragment>
                               );
                             })}
-                            <td className="py-2 px-2 text-right whitespace-nowrap font-semibold text-[#1c7ed6] dark:text-[#74c0fc]">
-                              {tot.inSum === 0 ? '-' : formatNumber(tot.inSum)}
+                            <td
+                              className={`py-2 px-2 text-right whitespace-nowrap ${
+                                tot.inSum === 0
+                                  ? 'text-[#b4b4b0] dark:text-[#5d6068]'
+                                  : 'font-semibold text-[#1c7ed6] dark:text-[#74c0fc]'
+                              }`}
+                            >
+                              {formatNumber(tot.inSum)}
                             </td>
-                            <td className="py-2 px-2 text-right whitespace-nowrap font-semibold text-[#c92a2a] dark:text-[#ff8787]">
-                              {tot.outSum === 0 ? '-' : formatNumber(tot.outSum)}
+                            <td
+                              className={`py-2 px-2 text-right whitespace-nowrap ${
+                                tot.outSum === 0
+                                  ? 'text-[#b4b4b0] dark:text-[#5d6068]'
+                                  : 'font-semibold text-[#c92a2a] dark:text-[#ff8787]'
+                              }`}
+                            >
+                              {formatNumber(tot.outSum)}
                             </td>
-                            <td className="py-2 px-2 text-right whitespace-nowrap font-bold">
+                            <td
+                              className={`py-2 px-2 text-right whitespace-nowrap ${
+                                mutedBal ? 'text-[#b4b4b0] dark:text-[#5d6068]' : 'font-bold'
+                              }`}
+                            >
                               {formatNumber(tot.endingBalance)}
                             </td>
                           </tr>
@@ -659,115 +754,113 @@ export function StatsPage({
               </div>
             </div>
           </div>
-        ) : !hasPlanData || !matchedPlan ? null : (
-          (() => {
-            const totals = calculatePcPlanTotals(matchedPlan);
-            return (
-              <div className="space-y-3 md:space-y-4">
-                <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
-                  {(
-                    [
-                      ['상민 월 정산', matchedPlan.sangmin, totals.sangminRemaining],
-                      ['은지 월 정산', matchedPlan.eunji, totals.eunjiRemaining],
-                    ] as const
-                  ).map(([title, items, remaining]) => {
-                    const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
-                    const groups = hasGroups ? groupMobilePlanItems(items) : [];
-                    return (
-                      <div
-                        key={title}
-                        className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs"
-                      >
-                        <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
-                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
-                        </div>
-                        {hasGroups ? (
-                          <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
-                            {groups.map((grp) => (
-                              <div key={grp.groupCode}>
-                                <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
-                                  <span>{grp.groupName}</span>
+        ) : (
+          <div className="space-y-3 md:space-y-4">
+            <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
+              {(
+                [
+                  ['상민 월 정산', planView.sangmin],
+                  ['은지 월 정산', planView.eunji],
+                ] as const
+              ).map(([title, ownerData]) => {
+                const { items, hasSaved, remaining } = ownerData;
+                const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
+                const groups = hasGroups ? groupMobilePlanItems(items) : [];
+                return (
+                  <div
+                    key={title}
+                    className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs flex flex-col"
+                  >
+                    <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
+                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
+                    </div>
+                    {items.length === 0 ? (
+                      <div className="flex-1 min-h-[120px]" />
+                    ) : hasGroups ? (
+                      <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
+                        {groups.map((grp) => (
+                          <div key={grp.groupCode}>
+                            <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
+                              <span>{grp.groupName}</span>
+                              <span
+                                className={`tabular-nums min-w-[3rem] text-right ${
+                                  grp.subtotal >= 0
+                                    ? 'text-[#007aff] dark:text-[#409cff]'
+                                    : 'text-[#636366] dark:text-[#aeaeb2]'
+                                }`}
+                              >
+                                {hasSaved ? formatNumber(grp.subtotal) : ''}
+                              </span>
+                            </div>
+                            <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
+                              {grp.items.map((item, idx) => (
+                                <div
+                                  key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
+                                  className="px-4 py-2 flex justify-between items-center"
+                                >
+                                  <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
+                                    {item.label}
+                                  </span>
                                   <span
-                                    className={`tabular-nums ${
-                                      grp.subtotal >= 0
+                                    className={`tabular-nums font-medium min-w-[3rem] text-right ${
+                                      item.amount >= 0
                                         ? 'text-[#007aff] dark:text-[#409cff]'
-                                        : 'text-[#636366] dark:text-[#aeaeb2]'
+                                        : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
                                     }`}
                                   >
-                                    {formatNumber(grp.subtotal)}
+                                    {hasSaved ? formatNumber(item.amount) : ''}
                                   </span>
                                 </div>
-                                <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
-                                  {grp.items.map((item, idx) => (
-                                    <div
-                                      key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
-                                      className="px-4 py-2 flex justify-between items-center"
-                                    >
-                                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
-                                        {item.label}
-                                      </span>
-                                      <span
-                                        className={`tabular-nums font-medium ${
-                                          item.amount >= 0
-                                            ? 'text-[#007aff] dark:text-[#409cff]'
-                                            : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                        }`}
-                                      >
-                                        {formatNumber(item.amount)}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
+                              ))}
+                            </div>
                           </div>
-                        ) : (
-                          <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
-                            {items.map((item) => (
-                              <div
-                                key={item.label}
-                                className="px-4 py-2.5 flex justify-between items-center"
-                              >
-                                <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                                  {item.label}
-                                </span>
-                                <span
-                                  className={`tabular-nums font-medium ${
-                                    item.amount >= 0
-                                      ? 'text-[#007aff] dark:text-[#409cff]'
-                                      : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                  }`}
-                                >
-                                  {formatNumber(item.amount)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold">
-                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                            공동통장 보낼 돈
-                          </span>
-                          <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
-                            {formatKrw(remaining)}
-                          </span>
-                        </div>
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
+                    ) : (
+                      <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
+                        {items.map((item) => (
+                          <div
+                            key={item.label}
+                            className="px-4 py-2.5 flex justify-between items-center"
+                          >
+                            <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                              {item.label}
+                            </span>
+                            <span
+                              className={`tabular-nums font-medium min-w-[3rem] text-right ${
+                                item.amount >= 0
+                                  ? 'text-[#007aff] dark:text-[#409cff]'
+                                  : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                              }`}
+                            >
+                              {hasSaved ? formatNumber(item.amount) : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold min-h-[42px]">
+                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                        공동통장 보낼 돈
+                      </span>
+                      <span className="tabular-nums text-[#007aff] dark:text-[#409cff] min-w-[4rem] text-right">
+                        {hasSaved ? formatKrw(remaining) : ''}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-                <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none">
-                  <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
-                    부부 합계 공동 입금 예정
-                  </span>
-                  <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white">
-                    {formatKrw(totals.combinedRemaining)}
-                  </span>
-                </div>
-              </div>
-            );
-          })()
+            <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none min-h-[50px]">
+              <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
+                부부 합계 공동 입금 예정
+              </span>
+              <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white min-w-[4rem] text-right">
+                {planView.hasAnySaved ? formatKrw(planView.combinedRemaining) : ''}
+              </span>
+            </div>
+          </div>
         )}
       </div>
     </div>

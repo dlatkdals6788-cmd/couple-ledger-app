@@ -146,16 +146,11 @@ export function JournalLedgerPage({
 
   return (
     <div className="h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
-      {/* 상단 노션 헤더 */}
-      <header className="px-6 py-4 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">사용일지</h1>
-            <p className="text-[11px] text-[#787774] dark:text-[#9b9a97] mt-0.5">
-              전체 원장 내역을 필터·검색·정렬하고 행을 클릭해 수정하거나 엑셀(CSV)로 내려받습니다.
-            </p>
-          </div>
+      {/* 상단 노션 헤더: 제목 1줄 + 컨트롤 2번째 줄 */}
+      <header className="px-6 py-3.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] space-y-2.5 shrink-0">
+        <h1 className="text-xl font-bold tracking-tight">사용일지</h1>
 
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5">
             <div
               className={`flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5 transition ${
@@ -170,7 +165,7 @@ export function JournalLedgerPage({
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="px-2 text-xs font-semibold tabular-nums whitespace-nowrap">
+              <span className="w-16 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
                 {year}년
               </span>
               <button
@@ -186,7 +181,7 @@ export function JournalLedgerPage({
             <button
               type="button"
               onClick={() => setAllYears((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition whitespace-nowrap ${
+              className={`w-20 py-1.5 rounded-lg border text-xs font-medium text-center cursor-pointer transition whitespace-nowrap ${
                 allYears
                   ? 'border-[#37352f] dark:border-[#e6e6e4] bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919]'
                   : 'border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f]'
@@ -195,16 +190,16 @@ export function JournalLedgerPage({
               전체 연도
             </button>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>엑셀(CSV) 내보내기</span>
-        </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>엑셀(CSV) 내보내기</span>
+          </button>
+        </div>
       </header>
 
       {/* 필터 툴바 */}
@@ -294,10 +289,10 @@ export function JournalLedgerPage({
           <button
             type="button"
             onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
-            className="px-2.5 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#242424] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition"
+            className="w-28 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#242424] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer transition whitespace-nowrap"
           >
             <ArrowDownUp className="w-3.5 h-3.5 text-[#787774]" />
-            <span>{sortOrder === 'desc' ? '최신순' : '오래된순 (정렬기준)'}</span>
+            <span>{sortOrder === 'desc' ? '최신순' : '정렬기준순'}</span>
           </button>
 
           {hasFilters && (
@@ -450,7 +445,7 @@ export function JournalLedgerPage({
 
           <div className="px-4 py-2.5 bg-[#f7f7f5] dark:bg-[#252525] border-t border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-4 text-xs font-semibold tabular-nums shrink-0">
             <span className="text-[#787774] dark:text-[#9b9a97] font-normal">
-              행을 클릭하면 가계부 입력(수정·삭제) 창이 열립니다 · 총 {formatNumber(summary.count)}건
+              총 {formatNumber(summary.count)}건
             </span>
             <div className="flex items-center gap-5">
               <span className="text-[#1c7ed6] dark:text-[#74c0fc]">

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { DayDetailSheet } from './components/DayDetailSheet';
 import { EntryModal } from './components/EntryModal';
+import { QuickLoginModal } from './components/QuickLoginModal';
 import { parseAndValidateBackupJson } from './domain/backup';
 import { exportEntriesToCsv, importEntriesFromCsv } from './domain/csv';
 import { useIsDesktop } from './hooks/useIsDesktop';
@@ -36,6 +37,9 @@ import type {
   OpeningBalanceItem,
   PcMonthlySettlementPlan,
 } from './types/ledger';
+import type { CodeDetailItem, PlanItemMaster } from './types/master';
+import { checkAndApplyAppUpdate, consumeJustUpdatedNotice } from './utils/autoUpdate';
+import { stepCalendarDate } from './utils/dateInput';
 import { pad2 } from './utils/format';
 import {
   consumeSharedSheetUrlFromQuery,
@@ -44,6 +48,7 @@ import {
   type SavedSheetsConnection,
 } from './utils/sheetsConfig';
 import {
+  APP_VERSION,
   buildSupabaseShareLink,
   consumeSharedSupabaseFromQuery,
   loadSupabaseConnection,
@@ -134,10 +139,14 @@ export default function App() {
     !supabaseConfig.enabled && sheetsConfig.mode === 'sheets' ? loadCachedOpeningBalances() : [],
   );
   const [pcPlans, setPcPlans] = useState<PcMonthlySettlementPlan[]>([]);
+  const [planItemMasters, setPlanItemMasters] = useState<PlanItemMaster[]>([]);
+  const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
   const [pendingOps, setPendingOps] = useState<PendingSyncOp[]>(() => loadOutbox());
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
+  const [quickLoginOpen, setQuickLoginOpen] = useState(false);
+  const [quickLoginError, setQuickLoginError] = useState('');
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
   const [iosShareLinkHint, setIosShareLinkHint] = useState(false);
@@ -145,6 +154,7 @@ export default function App() {
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
   const isFlushingRef = useRef(false);
   const flushAgainRef = useRef(false);
+  const lastUpdateCheckRef = useRef(0);
 
   const updatePendingOps = useCallback(
     (updater: (prev: PendingSyncOp[]) => PendingSyncOp[]) => {
@@ -368,6 +378,8 @@ export default function App() {
           setOpeningBalances(snapshot.openingBalances);
           setEntries(snapshot.entries);
           setPcPlans(snapshot.pcMonthlyPlans);
+          setPlanItemMasters(snapshot.planItemMasters);
+          setCodeDetails(snapshot.codeDetails);
           setSupabaseConfig((prev) => {
             const updated: SavedSupabaseConnection = {
               ...prev,
@@ -392,6 +404,8 @@ export default function App() {
           setOpeningBalances(snapshot.openingBalances);
           setEntries(applyOpsToEntries(snapshot.entries, pendingOpsRef.current));
           setPcPlans(snapshot.pcMonthlyPlans);
+          setPlanItemMasters([]);
+          setCodeDetails([]);
           setSheetsConfig((prev) => {
             const updated: SavedSheetsConnection = {
               ...prev,
@@ -410,6 +424,8 @@ export default function App() {
           setEntries(rows);
           setOpeningBalances([]);
           setPcPlans(plans);
+          setPlanItemMasters([]);
+          setCodeDetails([]);
         }
         return true;
       } catch (err) {
@@ -506,6 +522,43 @@ export default function App() {
     loadFromRepository,
   ]);
 
+  // 신규 버전 업데이트 완료 안내 토스트 (1회)
+  useEffect(() => {
+    const updatedVersion = consumeJustUpdatedNotice(APP_VERSION);
+    if (updatedVersion) {
+      showToast(`신규버전으로 업데이트 완료됐습니다! (v${updatedVersion})`);
+    }
+  }, [showToast]);
+
+  // 앱 실행·복귀 시 version.json을 비교해 자동 업데이트
+  useEffect(() => {
+    const runCheck = (force = false) => {
+      if (modalOpen || quickLoginOpen) return;
+      const now = Date.now();
+      if (!force && now - lastUpdateCheckRef.current < 15_000) return;
+      lastUpdateCheckRef.current = now;
+      void checkAndApplyAppUpdate(APP_VERSION);
+    };
+
+    runCheck(true);
+
+    const handleVis = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck(false);
+      }
+    };
+    const handlePageShow = () => {
+      runCheck(false);
+    };
+
+    document.addEventListener('visibilitychange', handleVis);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVis);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [modalOpen, quickLoginOpen]);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.has('_r')) {
@@ -519,6 +572,17 @@ export default function App() {
 
     const sharedSupabase = consumeSharedSupabaseFromQuery();
     if (sharedSupabase) {
+      const currentSb = loadSupabaseConnection();
+      const sameProject =
+        currentSb.enabled &&
+        currentSb.projectUrl.replace(/\/+$/, '') === sharedSupabase.projectUrl.replace(/\/+$/, '') &&
+        (!sharedSupabase.userEmail || currentSb.userEmail === sharedSupabase.userEmail);
+
+      if (sameProject) {
+        navigateTab('ledger', null);
+        return;
+      }
+
       setSupabaseConfig((prev) => {
         const updated: SavedSupabaseConnection = {
           ...prev,
@@ -530,14 +594,19 @@ export default function App() {
         saveSupabaseConnection(updated);
         return updated;
       });
-      navigateTab('settings');
-      if (sharedSupabase.preservedForIosHomeScreen) {
+
+      if (sharedSupabase.userEmail && !sharedSupabase.preservedForIosHomeScreen) {
+        // PC 즐겨찾기 빠른 로그인: 홈 화면 위에 비밀번호 전용 팝업 띄우기
+        setIosShareLinkHint(false);
+        setQuickLoginError('');
+        navigateTab('ledger', null);
+        setQuickLoginOpen(true);
+      } else if (sharedSupabase.preservedForIosHomeScreen) {
+        navigateTab('settings');
         setIosShareLinkHint(true);
         showToast('아이폰 앱으로 쓰시려면 먼저 [공유 → 홈 화면에 추가] 후 홈 화면 앱에서 로그인해 주세요!');
-      } else if (sharedSupabase.userEmail) {
-        setIosShareLinkHint(false);
-        showToast('PC 즐겨찾기 연결 정보가 입력되었습니다. 비밀번호만 입력해 로그인하세요!');
       } else {
+        navigateTab('settings');
         setIosShareLinkHint(false);
         showToast('공유된 Supabase 연결 정보가 입력되었습니다. 이메일과 비밀번호로 로그인하세요!');
       }
@@ -619,10 +688,11 @@ export default function App() {
     email: string;
     password: string;
     sessionOnly: boolean;
-  }) => {
+  }): Promise<{ ok: boolean; error?: string }> => {
     if (!params.projectUrl.startsWith('https://')) {
-      showToast('https:// 로 시작하는 Supabase Project URL을 입력해 주세요.', 'err');
-      return;
+      const msg = 'https:// 로 시작하는 Supabase Project URL을 입력해 주세요.';
+      showToast(msg, 'err');
+      return { ok: false, error: msg };
     }
     setSyncing(true);
     try {
@@ -647,18 +717,19 @@ export default function App() {
       setOpeningBalances(snapshot.openingBalances);
       setEntries(snapshot.entries);
       setPcPlans(snapshot.pcMonthlyPlans);
+      setPlanItemMasters(snapshot.planItemMasters);
+      setCodeDetails(snapshot.codeDetails);
       const now = new Date();
       setYear(now.getFullYear());
       setMonth(now.getMonth() + 1);
       setSelectedDay(now.getDate());
       showToast(`Supabase DB 연결 성공! (${snapshot.entries.length}건 조회됨)`);
+      return { ok: true };
     } catch (err) {
-      showToast(
-        err instanceof Error
-          ? `DB 로그인 실패: ${err.message}`
-          : 'Supabase DB 로그인에 실패했습니다.',
-        'err',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Supabase DB 로그인에 실패했습니다.';
+      showToast(`DB 로그인 실패: ${msg}`, 'err');
+      return { ok: false, error: msg };
     } finally {
       setSyncing(false);
     }
@@ -696,6 +767,8 @@ export default function App() {
       setSupabaseConfig(nextSbConfig);
       setDemoPreviewMode(false);
       setOpeningBalances([]);
+      setPlanItemMasters([]);
+      setCodeDetails([]);
       const fallbackSheets = sheetsConfig.mode === 'sheets';
       if (!fallbackSheets) {
         setYear(2027);
@@ -774,6 +847,13 @@ export default function App() {
     } else {
       setMonth((m) => m + 1);
     }
+  };
+
+  const handleStepDay = (delta: -1 | 1) => {
+    const next = stepCalendarDate(year, month, selectedDay, delta);
+    setYear(next.year);
+    setMonth(next.month);
+    setSelectedDay(next.day);
   };
 
   const handleOpenNewModal = () => {
@@ -1221,6 +1301,8 @@ export default function App() {
                 }
               }}
               onChangeDay={(d) => setSelectedDay(d)}
+              onPrevDay={() => handleStepDay(-1)}
+              onNextDay={() => handleStepDay(1)}
               onAddNew={handleOpenNewModal}
               onEditEntry={handleOpenEditModal}
             />
@@ -1267,6 +1349,8 @@ export default function App() {
               entries={entries}
               openingBalances={openingBalances}
               pcPlans={pcPlans}
+              planItemMasters={planItemMasters}
+              codeDetails={codeDetails}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
               onPrevYear={handlePrevYear}
@@ -1335,7 +1419,9 @@ export default function App() {
                   next === 'dark' ? '다크 모드로 전환했습니다.' : '일반 모드로 전환했습니다.',
                 );
               }}
-              onConnectSupabase={handleConnectSupabase}
+              onConnectSupabase={async (params) => {
+                await handleConnectSupabase(params);
+              }}
               onSyncSupabase={handleSyncSupabase}
               onDisconnectSupabase={handleDisconnectSupabase}
               onCopySupabaseShareLink={handleCopySupabaseShareLink}
@@ -1399,6 +1485,8 @@ export default function App() {
         accountFilter={calendarAccountFilter}
         onClose={() => setDaySheetOpen(false)}
         onChangeDay={(nextDay) => setSelectedDay(nextDay)}
+        onPrevDay={() => handleStepDay(-1)}
+        onNextDay={() => handleStepDay(1)}
         onAddNew={() => {
           setDaySheetOpen(false);
           handleOpenNewModal();
@@ -1424,6 +1512,43 @@ export default function App() {
         onClose={() => setModalOpen(false)}
         onSave={handleSaveEntry}
         onDelete={handleDeleteEntry}
+      />
+
+      {/* PC 즐겨찾기 빠른 로그인 팝업 */}
+      <QuickLoginModal
+        open={quickLoginOpen}
+        projectUrl={supabaseConfig.projectUrl}
+        email={supabaseConfig.userEmail}
+        initialSessionOnly={supabaseConfig.sessionOnly}
+        submitting={syncing}
+        errorMsg={quickLoginError}
+        onSubmit={async (password, sessionOnly) => {
+          setQuickLoginError('');
+          const res = await handleConnectSupabase({
+            projectUrl: supabaseConfig.projectUrl,
+            anonKey: supabaseConfig.anonKey,
+            email: supabaseConfig.userEmail,
+            password,
+            sessionOnly,
+          });
+          if (res.ok) {
+            setQuickLoginOpen(false);
+            setQuickLoginError('');
+            navigateTab('ledger', null);
+            showToast('로그인 완료! 최신 가계부를 불러왔습니다.');
+          } else {
+            setQuickLoginError(res.error ?? '비밀번호를 확인해 주세요.');
+          }
+        }}
+        onClose={() => {
+          setQuickLoginOpen(false);
+          setQuickLoginError('');
+        }}
+        onGoToSettings={() => {
+          setQuickLoginOpen(false);
+          setQuickLoginError('');
+          navigateTab('settings');
+        }}
       />
     </div>
   );

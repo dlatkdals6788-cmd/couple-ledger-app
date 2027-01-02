@@ -190,12 +190,7 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
     <div className="p-5 space-y-4 text-xs">
       {/* 상단 제목 바 */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#d1d1d6] dark:border-[#38383a]">
-        <div>
-          <h2 className="text-base font-bold text-[#1c1c1e] dark:text-[#f2f2f7]">공통코드 관리</h2>
-          <p className="text-xs text-[#636366] dark:text-[#98989d] mt-0.5">
-            코드 그룹별 속성 라벨(속성1~4)과 참조 그룹을 정의하고, 상세 코드 조합을 관리합니다.
-          </p>
-        </div>
+        <h2 className="text-base font-bold text-[#1c1c1e] dark:text-[#f2f2f7]">공통코드 관리</h2>
         <div className="flex items-center gap-2">
           <button
             type="button"

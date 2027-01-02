@@ -13,6 +13,8 @@ interface DayDetailSheetProps {
   accountFilter?: AccountCode | 'ALL';
   onClose: () => void;
   onChangeDay: (nextDay: number) => void;
+  onPrevDay?: () => void;
+  onNextDay?: () => void;
   onAddNew: () => void;
   onEditEntry: (entry: JournalEntry) => void;
 }
@@ -25,12 +27,13 @@ export function DayDetailSheet({
   year,
   month,
   day,
-  daysInMonth,
   entries,
   codeMaster,
   accountFilter = 'ALL',
   onClose,
   onChangeDay,
+  onPrevDay,
+  onNextDay,
   onAddNew,
   onEditEntry,
 }: DayDetailSheetProps) {
@@ -150,18 +153,16 @@ export function DayDetailSheet({
             <button
               type="button"
               aria-label="이전 날짜"
-              disabled={day <= 1}
-              onClick={() => onChangeDay(day - 1)}
-              className="p-1.5 text-[#3a3a3c] dark:text-[#e5e5ea] disabled:opacity-30 cursor-pointer"
+              onClick={() => (onPrevDay ? onPrevDay() : onChangeDay(day - 1))}
+              className="p-1.5 text-[#3a3a3c] dark:text-[#e5e5ea] cursor-pointer"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
             <button
               type="button"
               aria-label="다음 날짜"
-              disabled={day >= daysInMonth}
-              onClick={() => onChangeDay(day + 1)}
-              className="p-1.5 text-[#3a3a3c] dark:text-[#e5e5ea] disabled:opacity-30 cursor-pointer"
+              onClick={() => (onNextDay ? onNextDay() : onChangeDay(day + 1))}
+              className="p-1.5 text-[#3a3a3c] dark:text-[#e5e5ea] cursor-pointer"
             >
               <ChevronRight className="w-5 h-5" />
             </button>

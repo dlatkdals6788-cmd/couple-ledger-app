@@ -283,9 +283,6 @@ export function MobileMasterViewModal({
             )
           )}
 
-          <p className="px-1 text-[11px] text-[#8e8e93] dark:text-[#98989d]">
-            기준정보 추가·수정은 PC 화면의 [기준정보 관리] 메뉴에서만 가능합니다.
-          </p>
         </div>
       </div>
     </div>
