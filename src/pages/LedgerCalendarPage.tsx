@@ -461,20 +461,9 @@ export function LedgerCalendarPage({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-        <div className="flex items-center gap-1.5">
-          <span className="w-24 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
-            {year}년 {month}월
-          </span>
-          {onGoToday && (
-            <button
-              type="button"
-              onClick={onGoToday}
-              className="px-2 py-0.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[11px] font-semibold text-[#007aff] dark:text-[#0a84ff] cursor-pointer whitespace-nowrap"
-            >
-              오늘
-            </button>
-          )}
-        </div>
+        <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
+          {year}년 {month}월
+        </span>
         <button
           type="button"
           aria-label="다음 달"

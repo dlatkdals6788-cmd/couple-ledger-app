@@ -90,10 +90,11 @@ import {
 
 const localRepository = new LocalStorageRepository();
 
-const NAV_ITEMS: readonly { key: 'ledger' | 'assets' | 'journal' | 'stats' | 'settings'; label: string; icon: typeof CalendarDays }[] = [
+const NAV_ITEMS: readonly { key: 'ledger' | 'assets' | 'journal' | 'plan' | 'stats' | 'settings'; label: string; icon: typeof CalendarDays }[] = [
   { key: 'ledger', label: '가계부', icon: CalendarDays },
   { key: 'assets', label: '자산', icon: Wallet },
   { key: 'journal', label: '사용일지', icon: Table2 },
+  { key: 'plan', label: '월정산', icon: Calculator },
   { key: 'stats', label: '통계', icon: BarChart3 },
   { key: 'settings', label: '설정', icon: Settings },
 ];
@@ -1525,6 +1526,7 @@ export default function App() {
               onRefreshLedger={async () => {
                 await loadFromRepository(activeRepository, false, { silent: true });
               }}
+              onMobileOverlayChange={handleMobileOverlayChange}
               onNotify={showToast}
             />
           )}
@@ -1589,9 +1591,9 @@ export default function App() {
           )}
         </main>
 
-        {/* 모바일 하단 5탭바 (불투명 sticky + 아이폰 홈 인디케이터 위로 여백 확보) */}
+        {/* 모바일 하단 6탭바 (불투명 sticky + 아이폰 홈 인디케이터 위로 여백 확보) */}
         <nav
-          className="md:hidden sticky bottom-0 shrink-0 z-30 bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-5 pt-2 pb-[max(30px,calc(18px+env(safe-area-inset-bottom)))]"
+          className="md:hidden sticky bottom-0 shrink-0 z-30 bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#2c2c2e] grid grid-cols-6 pt-2 pb-[max(30px,calc(18px+env(safe-area-inset-bottom)))]"
           aria-label="모바일 하단 메뉴"
         >
           {NAV_ITEMS.map(({ key, label, icon: Icon }) => {
@@ -1608,7 +1610,7 @@ export default function App() {
                 }`}
               >
                 <Icon className="w-5 h-5" strokeWidth={1.8} />
-                <span className="text-[10.5px] leading-tight whitespace-nowrap">{label}</span>
+                <span className="text-[10px] leading-tight whitespace-nowrap">{label}</span>
               </button>
             );
           })}

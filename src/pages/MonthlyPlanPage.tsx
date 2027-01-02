@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, ChevronLeft, ChevronRight, Copy, RefreshCw, Save } from 'lucide-react';
 import { AnnualMonthlyPlanView } from '../components/AnnualMonthlyPlanView';
+import { MobileMonthlyPlanEditor } from '../components/MobileMonthlyPlanEditor';
 import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import { PlanCalcModal } from '../components/PlanCalcModal';
 import { calculateAnnualPlanMatrix } from '../domain/annualPlan';
 import { buildDraftRowsForMonth, type DetailLite, type DraftPlanRow } from '../domain/planDraft';
 import { calculateOwnerSettlement, getPreviousYearMonth } from '../domain/planUtils';
+import { useIsDesktop } from '../hooks/useIsDesktop';
 import type { SupabaseRepository } from '../repositories/SupabaseRepository';
 import type { PcMonthlySettlementPlan } from '../types/ledger';
 import {
@@ -31,6 +33,7 @@ interface MonthlyPlanPageProps {
   onGoCurrentYear?: () => void;
   onSelectMonth?: (nextMonth: number) => void;
   onRefreshLedger: () => Promise<void>;
+  onMobileOverlayChange?: (closeFn: (() => void) | null) => void;
   onNotify: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
@@ -42,7 +45,7 @@ function parseDigits(raw: string): number {
 }
 
 /**
- * PC 전용 월정산 · 계산기 화면 (노션 미니멀 스타일)
+ * 월정산 · 계산기 화면 (PC 노션 / 모바일 iOS 반응형)
  * - 월별 입력: TB_PLAN_ITEM_MST 유효기간 기준으로 상민/은지 정산 항목 자동 구성 및 저장
  * - 연간 보기: 1~12월 공동 입금 추이 및 항목별 전월 대비 변경 내역
  */
@@ -60,8 +63,10 @@ export function MonthlyPlanPage({
   onGoCurrentYear,
   onSelectMonth,
   onRefreshLedger,
+  onMobileOverlayChange,
   onNotify,
 }: MonthlyPlanPageProps) {
+  const isDesktop = useIsDesktop();
   const [viewMode, setViewMode] = useState<PlanPageMode>('monthly');
   const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
   const [fixedMasters, setFixedMasters] = useState<FixedExpenseItem[]>([]);
@@ -148,6 +153,90 @@ export function MonthlyPlanPage({
       .filter((f) => f.planItemCode === activeModalRow.itemCode)
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [fixedMasters, activeModalRow]);
+
+  // --------------------------------------------------------------------------
+  // 모바일 전용: 심플 iOS 월정산 화면 (입력 | 연간 추이 · 오늘/이번 달 버튼 없음)
+  // --------------------------------------------------------------------------
+  if (!isDesktop) {
+    const isAnnualMobile = viewMode === 'annual';
+    return (
+      <div className="flex flex-col bg-transparent min-h-full">
+        {/* 상단 연월/연도 이동 바 (심플 버전 — 버튼 없음, 하단 탭으로 초기화) */}
+        <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2.5 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between shrink-0">
+          <button
+            type="button"
+            aria-label={isAnnualMobile ? '이전 연도' : '이전 달'}
+            onClick={isAnnualMobile ? (onPrevYear ?? onPrevMonth) : onPrevMonth}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
+            {isAnnualMobile ? `${year}년` : `${year}년 ${month}월`}
+          </span>
+          <button
+            type="button"
+            aria-label={isAnnualMobile ? '다음 연도' : '다음 달'}
+            onClick={isAnnualMobile ? (onNextYear ?? onNextMonth) : onNextMonth}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* 입력 | 연간 추이 세그먼트 */}
+        <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] shrink-0">
+          <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setViewMode('monthly')}
+              className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
+                viewMode === 'monthly'
+                  ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                  : 'text-[#636366] dark:text-[#98989d]'
+              }`}
+            >
+              월별 입력
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('annual')}
+              className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
+                viewMode === 'annual'
+                  ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                  : 'text-[#636366] dark:text-[#98989d]'
+              }`}
+            >
+              연간 추이
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 pb-8">
+          {isAnnualMobile ? (
+            <AnnualMonthlyPlanView
+              year={year}
+              pcPlans={pcPlans}
+              planItemMasters={planItemMasters}
+              onSelectMonth={(m) => {
+                onSelectMonth?.(m);
+                setViewMode('monthly');
+              }}
+            />
+          ) : (
+            <MobileMonthlyPlanEditor
+              repository={repository}
+              year={year}
+              month={month}
+              onRefreshLedger={onRefreshLedger}
+              onNotify={onNotify}
+              onMobileOverlayChange={onMobileOverlayChange}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const renderViewModeToggle = () => (
     <div className="inline-flex items-center bg-[#efefec] dark:bg-[#2a2a2a] p-0.5 rounded-md text-xs font-medium shrink-0">

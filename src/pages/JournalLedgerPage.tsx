@@ -195,18 +195,6 @@ export function JournalLedgerPage({
             >
               <ChevronRight className="w-4 h-4" />
             </button>
-            {onGoCurrentYear && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAllYears(false);
-                  onGoCurrentYear();
-                }}
-                className="ml-0.5 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#007aff] dark:text-[#0a84ff] hover:bg-white/70 dark:hover:bg-[#3a3a3c] cursor-pointer whitespace-nowrap"
-              >
-                올해
-              </button>
-            )}
           </div>
 
           <div className="flex items-center gap-1.5">
