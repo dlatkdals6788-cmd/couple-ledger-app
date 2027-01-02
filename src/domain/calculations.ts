@@ -35,20 +35,26 @@ export function calculateMonthlyExternalFlow(
   entries: readonly JournalEntry[],
   year: number,
   month: number,
+  accountCode?: AccountCode | null,
 ): MonthlyExternalFlow {
   let inSum = 0;
   let outSum = 0;
   for (const e of entries) {
-    if (e.year === year && e.month === month && !e.transferGroupId) {
-      inSum += e.deposit;
-      outSum += e.withdraw;
+    if (e.year !== year || e.month !== month) continue;
+    if (accountCode) {
+      if (e.code !== accountCode) continue;
+    } else if (e.transferGroupId) {
+      continue;
     }
+    inSum += e.deposit;
+    outSum += e.withdraw;
   }
   return { inSum, outSum, net: inSum - outSum };
 }
 
 /**
  * 달력 일자별 요약 (외부 입출금 합계 + 내부이체 포함 여부)
+ * - accountCode 지정 시 해당 통장 기준 입출금(이체 포함)으로 집계
  */
 export interface DailyCalendarSummary {
   day: number;
@@ -62,6 +68,7 @@ export function calculateMonthlyDailySummaries(
   entries: readonly JournalEntry[],
   year: number,
   month: number,
+  accountCode?: AccountCode | null,
 ): Record<number, DailyCalendarSummary> {
   const daysInMonth = new Date(year, month, 0).getDate();
   const result: Record<number, DailyCalendarSummary> = {};
@@ -70,9 +77,15 @@ export function calculateMonthlyDailySummaries(
   }
   for (const e of entries) {
     if (e.year !== year || e.month !== month) continue;
+    if (accountCode && e.code !== accountCode) continue;
     const cell = result[e.day];
     if (!cell) continue;
-    if (e.transferGroupId) {
+    if (accountCode) {
+      if (e.transferGroupId) cell.hasTransfer = true;
+      cell.extIn += e.deposit;
+      cell.extOut += e.withdraw;
+      cell.net = cell.extIn - cell.extOut;
+    } else if (e.transferGroupId) {
       cell.hasTransfer = true;
     } else {
       cell.extIn += e.deposit;
@@ -241,6 +254,122 @@ export function calculateStatsAggregation(
       ),
     };
   });
+}
+
+/**
+ * PC 3단계 통계용: 1~12월 연간 통장 매트릭스 집계
+ */
+export interface AnnualMonthCell {
+  month: number;
+  inSum: number;
+  outSum: number;
+  net: number;
+  endingBalance: number;
+}
+
+export interface AnnualAccountRow {
+  account: CodeMasterItem;
+  months: AnnualMonthCell[];
+  annualInSum: number;
+  annualOutSum: number;
+  annualNet: number;
+  yearEndBalance: number;
+}
+
+export interface AnnualMatrixResult {
+  year: number;
+  rows: AnnualAccountRow[];
+  monthTotals: AnnualMonthCell[];
+  grandInSum: number;
+  grandOutSum: number;
+  grandNet: number;
+  grandYearEndBalance: number;
+}
+
+export function calculateAnnualAccountMatrix(
+  entries: readonly JournalEntry[],
+  codeMaster: readonly CodeMasterItem[],
+  year: number,
+  openingBalances: readonly OpeningBalanceItem[] = [],
+): AnnualMatrixResult {
+  const rows: AnnualAccountRow[] = [];
+
+  for (const account of codeMaster) {
+    const months: AnnualMonthCell[] = [];
+    let annualInSum = 0;
+    let annualOutSum = 0;
+    let hasAnyNonZero = false;
+
+    for (let m = 1; m <= 12; m++) {
+      let inSum = 0;
+      let outSum = 0;
+      for (const e of entries) {
+        if (e.code === account.code && e.year === year && e.month === m) {
+          inSum += e.deposit;
+          outSum += e.withdraw;
+        }
+      }
+      const endingBalance = calculateAccountBalanceUpTo(
+        entries,
+        account.code,
+        year,
+        m,
+        openingBalances,
+      );
+      const net = inSum - outSum;
+      if (inSum !== 0 || outSum !== 0 || endingBalance !== 0) {
+        hasAnyNonZero = true;
+      }
+      annualInSum += inSum;
+      annualOutSum += outSum;
+      months.push({ month: m, inSum, outSum, net, endingBalance });
+    }
+
+    if (account.active !== false || hasAnyNonZero) {
+      rows.push({
+        account,
+        months,
+        annualInSum,
+        annualOutSum,
+        annualNet: annualInSum - annualOutSum,
+        yearEndBalance: months[11]?.endingBalance ?? 0,
+      });
+    }
+  }
+
+  const monthTotals: AnnualMonthCell[] = [];
+  for (let m = 1; m <= 12; m++) {
+    let inSum = 0;
+    let outSum = 0;
+    let endingBalance = 0;
+    for (const row of rows) {
+      const cell = row.months[m - 1];
+      inSum += cell.inSum;
+      outSum += cell.outSum;
+      endingBalance += cell.endingBalance;
+    }
+    monthTotals.push({
+      month: m,
+      inSum,
+      outSum,
+      net: inSum - outSum,
+      endingBalance,
+    });
+  }
+
+  const grandInSum = rows.reduce((s, r) => s + r.annualInSum, 0);
+  const grandOutSum = rows.reduce((s, r) => s + r.annualOutSum, 0);
+  const grandYearEndBalance = rows.reduce((s, r) => s + r.yearEndBalance, 0);
+
+  return {
+    year,
+    rows,
+    monthTotals,
+    grandInSum,
+    grandOutSum,
+    grandNet: grandInSum - grandOutSum,
+    grandYearEndBalance,
+  };
 }
 
 /**

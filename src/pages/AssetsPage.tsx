@@ -694,11 +694,8 @@ export function AssetsPage({
   if (!selectedCode) {
     return (
       <div className="p-3.5 space-y-3">
-        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] p-3.5 text-center shadow-2xs">
-          <div className="text-xs text-[#8e8e93] dark:text-[#98989d]">
-            총 잔액 ({currentYear}년 {currentMonth}월 기준 · 전체 계좌 누적)
-          </div>
-          <div className="text-xl font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
+        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] py-4 px-4 flex items-center justify-center shadow-2xs">
+          <div className="text-xl font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
             {formatKrw(totalBalance)}
           </div>
         </div>
@@ -777,50 +774,7 @@ export function AssetsPage({
         </span>
       </div>
 
-      {/* 월/연 이동 바 */}
-      {detailTab !== 'yearly' && (
-        <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between">
-          <button
-            type="button"
-            aria-label="이전 달"
-            onClick={() => {
-              if (detailTab === 'monthly') {
-                setDetailYear((y) => y - 1);
-              } else if (detailMonth === 1) {
-                setDetailYear((y) => y - 1);
-                setDetailMonth(12);
-              } else {
-                setDetailMonth((m) => m - 1);
-              }
-            }}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <span className="text-sm font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
-            {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
-          </span>
-          <button
-            type="button"
-            aria-label="다음 달"
-            onClick={() => {
-              if (detailTab === 'monthly') {
-                setDetailYear((y) => y + 1);
-              } else if (detailMonth === 12) {
-                setDetailYear((y) => y + 1);
-                setDetailMonth(1);
-              } else {
-                setDetailMonth((m) => m + 1);
-              }
-            }}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </div>
-      )}
-
-      {/* 일일 | 월별 | 연별 세그먼트 */}
+      {/* 일일 | 월별 | 연별 세그먼트 (상단 고정 위치 — 탭 전환 시 위치 변동 방지) */}
       <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e]">
         <div className="grid grid-cols-3 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
           {(
@@ -846,33 +800,98 @@ export function AssetsPage({
         </div>
       </div>
 
-      {/* 4칸 KPI 바 */}
-      <div className="grid grid-cols-4 bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#38383a] py-2.5 px-1 text-center text-xs">
-        <div>
-          <div className="text-[#8e8e93] dark:text-[#98989d]">입금</div>
-          <div className="font-bold tabular-nums text-[#007aff] dark:text-[#409cff] mt-0.5">
-            {formatNumber(monthIn)}
-          </div>
+      {/* 월/연 이동 바 (일일/월별/연별 아래에 배치) */}
+      {detailTab !== 'yearly' && (
+        <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between">
+          <button
+            type="button"
+            aria-label={detailTab === 'monthly' ? '이전 연도' : '이전 달'}
+            onClick={() => {
+              if (detailTab === 'monthly') {
+                setDetailYear((y) => y - 1);
+              } else if (detailMonth === 1) {
+                setDetailYear((y) => y - 1);
+                setDetailMonth(12);
+              } else {
+                setDetailMonth((m) => m - 1);
+              }
+            }}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <span className="text-sm font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7]">
+            {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
+          </span>
+          <button
+            type="button"
+            aria-label={detailTab === 'monthly' ? '다음 연도' : '다음 달'}
+            onClick={() => {
+              if (detailTab === 'monthly') {
+                setDetailYear((y) => y + 1);
+              } else if (detailMonth === 12) {
+                setDetailYear((y) => y + 1);
+                setDetailMonth(1);
+              } else {
+                setDetailMonth((m) => m + 1);
+              }
+            }}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#007aff] dark:text-[#0a84ff] hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
         </div>
-        <div>
-          <div className="text-[#8e8e93] dark:text-[#98989d]">출금</div>
-          <div className="font-bold tabular-nums text-[#ff3b30] dark:text-[#ff6961] mt-0.5">
-            {formatNumber(monthOut)}
+      )}
+
+      {/* 4칸 KPI 바 (현재 탭 기준 자동 반영) */}
+      {(() => {
+        const mobIn =
+          detailTab === 'monthly'
+            ? monthlyRows.reduce((s, r) => s + r.inSum, 0)
+            : detailTab === 'yearly'
+              ? yearlyRows.reduce((s, r) => s + r.inSum, 0)
+              : monthIn;
+        const mobOut =
+          detailTab === 'monthly'
+            ? monthlyRows.reduce((s, r) => s + r.outSum, 0)
+            : detailTab === 'yearly'
+              ? yearlyRows.reduce((s, r) => s + r.outSum, 0)
+              : monthOut;
+        const mobBal =
+          detailTab === 'monthly'
+            ? monthlyRows[monthlyRows.length - 1]?.endingBalance ?? 0
+            : detailTab === 'yearly'
+              ? currentAccBal
+              : endingBal;
+        return (
+          <div className="grid grid-cols-4 bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#38383a] py-2.5 px-1 text-center text-xs">
+            <div>
+              <div className="text-[#8e8e93] dark:text-[#98989d]">입금</div>
+              <div className="font-bold tabular-nums text-[#007aff] dark:text-[#409cff] mt-0.5">
+                {formatNumber(mobIn)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#8e8e93] dark:text-[#98989d]">출금</div>
+              <div className="font-bold tabular-nums text-[#ff3b30] dark:text-[#ff6961] mt-0.5">
+                {formatNumber(mobOut)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#8e8e93] dark:text-[#98989d]">합계</div>
+              <div className="font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
+                {formatNumber(mobIn - mobOut)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[#8e8e93] dark:text-[#98989d]">누적잔액</div>
+              <div className="font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
+                {formatNumber(mobBal)}
+              </div>
+            </div>
           </div>
-        </div>
-        <div>
-          <div className="text-[#8e8e93] dark:text-[#98989d]">합계</div>
-          <div className="font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
-            {formatNumber(monthIn - monthOut)}
-          </div>
-        </div>
-        <div>
-          <div className="text-[#8e8e93] dark:text-[#98989d]">누적잔액</div>
-          <div className="font-bold tabular-nums text-[#1c1c1e] dark:text-[#f2f2f7] mt-0.5">
-            {formatNumber(endingBal)}
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       <div className="p-4 space-y-3">
         {detailTab === 'daily' && (

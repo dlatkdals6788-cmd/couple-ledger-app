@@ -1,11 +1,11 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import {
   calculateMonthlyDailySummaries,
   calculateMonthlyExternalFlow,
 } from '../domain/calculations';
 import { useIsDesktop } from '../hooks/useIsDesktop';
-import type { CodeMasterItem, JournalEntry } from '../types/ledger';
+import type { AccountCode, CodeMasterItem, JournalEntry } from '../types/ledger';
 import { formatKrw, formatNumber, getDayOfWeekLong, pad2 } from '../utils/format';
 
 interface LedgerCalendarPageProps {
@@ -15,6 +15,8 @@ interface LedgerCalendarPageProps {
   daySheetOpen: boolean;
   entries: readonly JournalEntry[];
   codeMaster?: readonly CodeMasterItem[];
+  accountFilter?: AccountCode | 'ALL';
+  onChangeAccountFilter?: (next: AccountCode | 'ALL') => void;
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onSelectDay: (day: number) => void;
@@ -27,8 +29,8 @@ const WEEK_LABELS = ['일', '월', '화', '수', '목', '금', '토'] as const;
 
 /**
  * ① 가계부
- * - PC(768px 이상): 전체 폭 노션 달력 + 우측 고정 일자 상세 패널
- * - 모바일(768px 미만): 기존 한 화면 무스크롤 달력 + 하단 시트
+ * - PC(768px 이상): 전체 폭 노션 달력 + 자산별 필터 + 우측 고정 일자 상세 패널
+ * - 모바일(768px 미만): 한 화면 무스크롤 달력 + 자산별 필터 + 좌우 스와이프 월 이동 + 하단 시트
  */
 export function LedgerCalendarPage({
   year,
@@ -37,6 +39,8 @@ export function LedgerCalendarPage({
   daySheetOpen,
   entries,
   codeMaster = [],
+  accountFilter = 'ALL',
+  onChangeAccountFilter,
   onPrevMonth,
   onNextMonth,
   onSelectDay,
@@ -46,28 +50,45 @@ export function LedgerCalendarPage({
 }: LedgerCalendarPageProps) {
   const isDesktop = useIsDesktop();
   const wheelLockUntilRef = useRef(0);
-  const flow = calculateMonthlyExternalFlow(entries, year, month);
-  const dailyMap = calculateMonthlyDailySummaries(entries, year, month);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+
+  const selectedCode = accountFilter === 'ALL' ? null : accountFilter;
+  const flow = calculateMonthlyExternalFlow(entries, year, month, selectedCode);
+  const dailyMap = calculateMonthlyDailySummaries(entries, year, month, selectedCode);
+
+  const filterAccounts = useMemo(() => {
+    const activeCodesInMonth = new Set(
+      entries.filter((e) => e.year === year && e.month === month).map((e) => e.code),
+    );
+    return codeMaster.filter(
+      (c) => c.active !== false || activeCodesInMonth.has(c.code) || c.code === accountFilter,
+    );
+  }, [codeMaster, entries, year, month, accountFilter]);
 
   const firstDow = new Date(year, month - 1, 1).getDay();
   const daysInMonth = new Date(year, month, 0).getDate();
   const trailingCount = (7 - ((firstDow + daysInMonth) % 7)) % 7;
 
   // --------------------------------------------------------------------------
-  // PC 전용: 전체 폭 달력 + 우측 일자 상세 패널 (노션 미니멀)
+  // PC 전용: 전체 폭 달력 + 자산별 필터 + 우측 일자 상세 패널 (노션 미니멀)
   // --------------------------------------------------------------------------
   if (isDesktop) {
     const accountMap = new Map(codeMaster.map((c) => [c.code, c]));
     const safeDay = Math.max(1, Math.min(selectedDay, daysInMonth));
     const dayEntries = entries.filter(
-      (e) => e.year === year && e.month === month && e.day === safeDay,
+      (e) =>
+        e.year === year &&
+        e.month === month &&
+        e.day === safeDay &&
+        (!selectedCode || e.code === selectedCode),
     );
-    const dayExtIn = dayEntries
-      .filter((e) => !e.transferGroupId)
-      .reduce((s, e) => s + e.deposit, 0);
-    const dayExtOut = dayEntries
-      .filter((e) => !e.transferGroupId)
-      .reduce((s, e) => s + e.withdraw, 0);
+    const dayExtIn = selectedCode
+      ? dayEntries.reduce((s, e) => s + e.deposit, 0)
+      : dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.deposit, 0);
+    const dayExtOut = selectedCode
+      ? dayEntries.reduce((s, e) => s + e.withdraw, 0)
+      : dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.withdraw, 0);
 
     const handleDayStep = (nextDay: number) => {
       const clamped = Math.max(1, Math.min(daysInMonth, nextDay));
@@ -93,7 +114,7 @@ export function LedgerCalendarPage({
     return (
       <div className="h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
         {/* 상단 노션 헤더 바 (중복 새 거래 입력 버튼 제거) */}
-        <header className="px-6 py-3.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <header className="px-6 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold tracking-tight">가계부</h1>
             <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
@@ -143,6 +164,41 @@ export function LedgerCalendarPage({
             </div>
           </div>
         </header>
+
+        {/* PC 자산별 필터 바 (기본 전체) */}
+        {filterAccounts.length > 0 && onChangeAccountFilter && (
+          <div className="px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0">
+            <button
+              type="button"
+              onClick={() => onChangeAccountFilter('ALL')}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition ${
+                accountFilter === 'ALL'
+                  ? 'bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-semibold'
+                  : 'bg-[#f1f1ef] dark:bg-[#2a2a2a] text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#e8e8e4] dark:hover:bg-[#333333]'
+              }`}
+            >
+              전체
+            </button>
+            {filterAccounts.map((acc) => {
+              const active = accountFilter === acc.code;
+              return (
+                <button
+                  key={acc.code}
+                  type="button"
+                  onClick={() => onChangeAccountFilter(acc.code)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition flex items-center gap-1 ${
+                    active
+                      ? 'bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-semibold'
+                      : 'bg-[#f1f1ef] dark:bg-[#2a2a2a] text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#e8e8e4] dark:hover:bg-[#333333]'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] opacity-80">{acc.code}</span>
+                  <span>{acc.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* 좌측 달력 + 우측 일자 상세 분할 */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -369,12 +425,35 @@ export function LedgerCalendarPage({
   }
 
   // --------------------------------------------------------------------------
-  // 모바일 전용: 기존 한 화면 무스크롤 달력 (100% 보존)
+  // 모바일 전용: 한 화면 무스크롤 달력 + 자산별 필터 + 좌우 스와이프 월 이동
   // --------------------------------------------------------------------------
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const touch = e.changedTouches[0];
+    if (!start || !touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      suppressClickUntilRef.current = Date.now() + 250;
+      if (dx < 0) {
+        onNextMonth();
+      } else {
+        onPrevMonth();
+      }
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col overflow-hidden bg-[#f2f2f7] dark:bg-black">
       {/* 상단 연월 이동 바 */}
-      <div className="bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between shrink-0">
+      <div className="bg-white dark:bg-[#1c1c1e] px-4 py-1.5 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center justify-between shrink-0">
         <button
           type="button"
           aria-label="이전 달"
@@ -396,8 +475,45 @@ export function LedgerCalendarPage({
         </button>
       </div>
 
+      {/* 모바일 자산별 필터 칩 (기본 전체 · 한 줄 가로 스크롤) */}
+      {filterAccounts.length > 0 && onChangeAccountFilter && (
+        <div
+          className="bg-white dark:bg-[#1c1c1e] px-3 py-1.5 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden shrink-0"
+          aria-label="자산별 필터"
+        >
+          <button
+            type="button"
+            onClick={() => onChangeAccountFilter('ALL')}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition shrink-0 ${
+              accountFilter === 'ALL'
+                ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
+                : 'bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#aeaeb2]'
+            }`}
+          >
+            전체
+          </button>
+          {filterAccounts.map((acc) => {
+            const active = accountFilter === acc.code;
+            return (
+              <button
+                key={acc.code}
+                type="button"
+                onClick={() => onChangeAccountFilter(acc.code)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer transition shrink-0 ${
+                  active
+                    ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
+                    : 'bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#aeaeb2]'
+                }`}
+              >
+                {acc.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* 당월 입금 / 출금 / 합계 요약 띠 */}
-      <div className="grid grid-cols-3 bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#38383a] py-2 px-2 text-center shrink-0">
+      <div className="grid grid-cols-3 bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#38383a] py-1.5 px-2 text-center shrink-0">
         <div>
           <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">입금</div>
           <div className="text-sm font-bold tabular-nums text-[#007aff] dark:text-[#0a84ff] mt-0.5">
@@ -423,7 +539,7 @@ export function LedgerCalendarPage({
         {WEEK_LABELS.map((dw, idx) => (
           <div
             key={dw}
-            className={`text-center text-[11px] py-1.5 font-semibold border-b border-r border-[#e5e5ea] dark:border-[#2c2c2e] ${
+            className={`text-center text-[11px] py-1 font-semibold border-b border-r border-[#e5e5ea] dark:border-[#2c2c2e] ${
               idx === 0
                 ? 'text-[#ff3b30] dark:text-[#ff453a]'
                 : idx === 6
@@ -436,8 +552,12 @@ export function LedgerCalendarPage({
         ))}
       </div>
 
-      {/* 7열 달력 그리드 (남은 화면 높이에 맞춰 자동 분배 · 세로 스크롤 없음) */}
-      <div className="flex-1 min-h-0 grid grid-cols-7 auto-rows-fr w-full border-l border-[#e5e5ea] dark:border-[#2c2c2e] bg-white dark:bg-[#1c1c1e]">
+      {/* 7열 달력 그리드 (좌우 스와이프 월 이동 · 남은 높이에 맞춰 자동 분배 · 세로 스크롤 없음) */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="flex-1 min-h-0 grid grid-cols-7 auto-rows-fr w-full border-l border-[#e5e5ea] dark:border-[#2c2c2e] bg-white dark:bg-[#1c1c1e] touch-pan-x"
+      >
         {Array.from({ length: firstDow }).map((_, idx) => (
           <div
             key={`lead-${idx}`}
@@ -461,7 +581,10 @@ export function LedgerCalendarPage({
             <button
               key={d}
               type="button"
-              onClick={() => onSelectDay(d)}
+              onClick={() => {
+                if (Date.now() < suppressClickUntilRef.current) return;
+                onSelectDay(d);
+              }}
               className={`min-h-0 px-0.5 py-1 border-b border-r border-[#e5e5ea] dark:border-[#2c2c2e] flex flex-col justify-between text-left cursor-pointer transition overflow-hidden ${
                 isSelected
                   ? 'bg-[#e5f1ff] dark:bg-[#0a84ff]/20 ring-1 ring-inset ring-[#007aff] dark:ring-[#0a84ff]'

@@ -8,6 +8,7 @@ import {
   calculateAccountBalanceUpTo,
   calculateAccountMonthlySummary,
   calculateAccountYearlySummary,
+  calculateAnnualAccountMatrix,
   calculateMonthlyDailySummaries,
   calculateMonthlyExternalFlow,
   calculatePcPlanTotals,
@@ -150,5 +151,38 @@ describe('가계부 순수 계산 로직 검산', () => {
     const byCode = Object.fromEntries(stats.map((s) => [s.account.code, s.endingBalance]));
     expect(byCode.A).toBe(4112000);
     expect(byCode.B).toBe(425000);
+  });
+
+  it('자산별(accountCode) 달력 필터는 해당 통장의 이체 입출금까지 포함해 집계한다', () => {
+    const entries = createSeedEntries();
+    // 2027-01 여행통장(B): 01-06 A->B 200,000 입금, 01-16 80,000 출금
+    const flowB = calculateMonthlyExternalFlow(entries, 2027, 1, 'B');
+    expect(flowB.inSum).toBe(200000);
+    expect(flowB.outSum).toBe(80000);
+    expect(flowB.net).toBe(120000);
+
+    const dailyB = calculateMonthlyDailySummaries(entries, 2027, 1, 'B');
+    expect(dailyB[6].extIn).toBe(200000);
+    expect(dailyB[6].hasTransfer).toBe(true);
+    expect(dailyB[16].extOut).toBe(80000);
+    expect(dailyB[5].extIn).toBe(0);
+  });
+
+  it('1~12월 연간 통장 매트릭스가 월별 집계표 및 합계와 일치한다', () => {
+    const entries = createSeedEntries();
+    const matrix = calculateAnnualAccountMatrix(entries, CODE_MASTER_SEED, 2027);
+    expect(matrix.year).toBe(2027);
+    expect(matrix.rows).toHaveLength(6);
+    expect(matrix.monthTotals).toHaveLength(12);
+
+    const rowA = matrix.rows.find((r) => r.account.code === 'A');
+    expect(rowA?.months[0].endingBalance).toBe(3112000);
+    // 2027년 A 입금 합계: 1월(2,500,000 + 12,000) + 2월(2,400,000) = 4,912,000
+    expect(rowA?.annualInSum).toBe(4912000);
+    expect(rowA?.annualOutSum).toBe(1400000);
+    expect(matrix.monthTotals[0].endingBalance).toBe(
+      3112000 + 420000 + 173000 + 10000000 + 400000 + 500000,
+    );
+    expect(matrix.grandYearEndBalance).toBe(matrix.monthTotals[11].endingBalance);
   });
 });

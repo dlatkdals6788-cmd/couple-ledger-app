@@ -4,8 +4,6 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardPaste,
-  Cloud,
-  CloudOff,
   Copy,
   Database,
   Download,
@@ -19,21 +17,23 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
-import type { CodeMasterItem } from '../types/ledger';
-import type { SavedSheetsConnection, SheetSyncMode } from '../utils/sheetsConfig';
+import { MobileMasterViewModal } from '../components/MobileMasterViewModal';
+import type { SupabaseRepository } from '../repositories/SupabaseRepository';
+import type { CodeMasterItem, OpeningBalanceItem } from '../types/ledger';
 import { APP_VERSION, type SavedSupabaseConnection } from '../utils/supabaseConfig';
 import type { ThemeMode } from '../utils/theme';
 
 interface SettingsPageProps {
   year: number;
   entryCount: number;
-  yearsSummary: string;
   theme: ThemeMode;
   supabaseConfig: SavedSupabaseConnection;
-  sheetsConfig: SavedSheetsConnection;
+  supabaseRepository?: SupabaseRepository | null;
+  demoPreviewMode?: boolean;
+  onToggleDemoMode?: (nextDemo: boolean) => void;
   syncing: boolean;
-  pendingCount: number;
   codeMaster: readonly CodeMasterItem[];
+  openingBalances?: readonly OpeningBalanceItem[];
   iosShareLinkHint?: boolean;
   onApplySupabaseShareLink?: (raw: string) => boolean;
   onChangeTheme: (next: ThemeMode) => void;
@@ -48,13 +48,6 @@ interface SettingsPageProps {
   onDisconnectSupabase: () => Promise<void>;
   onCopySupabaseShareLink: () => Promise<void>;
   onCopyPcBookmarkLink?: () => Promise<void>;
-  onMigrateFromSheets: () => Promise<void>;
-  onChangeSyncMode: (next: SheetSyncMode) => void;
-  onFlushPending: () => Promise<void>;
-  onConnectSheets: (webAppUrl: string, pin: string) => Promise<void>;
-  onSyncSheets: () => Promise<void>;
-  onDisconnectSheets: () => Promise<void>;
-  onCopyShareLink: () => Promise<void>;
   onExportJson: () => Promise<void>;
   onImportJson: (file: File) => Promise<void>;
   onExportCsv: () => void;
@@ -63,18 +56,19 @@ interface SettingsPageProps {
 }
 
 /**
- * ④ 설정: 화면 테마 · Supabase DB · Google 시트 연동 · 코드마스터(읽기 전용) · JSON/CSV 백업 · 더미 초기화
+ * ④ 설정: 화면 테마 · 데이터 모드(실제 DB / 더미 테스트) · Supabase DB · 기준정보 조회(모바일) · 백업/엑셀(CSV)
  */
 export function SettingsPage({
   year,
   entryCount,
-  yearsSummary,
   theme,
   supabaseConfig,
-  sheetsConfig,
+  supabaseRepository = null,
+  demoPreviewMode = false,
+  onToggleDemoMode,
   syncing,
-  pendingCount,
   codeMaster,
+  openingBalances = [],
   iosShareLinkHint = false,
   onApplySupabaseShareLink,
   onChangeTheme,
@@ -83,13 +77,6 @@ export function SettingsPage({
   onDisconnectSupabase,
   onCopySupabaseShareLink,
   onCopyPcBookmarkLink,
-  onMigrateFromSheets,
-  onChangeSyncMode,
-  onFlushPending,
-  onConnectSheets,
-  onSyncSheets,
-  onDisconnectSheets,
-  onCopyShareLink,
   onExportJson,
   onImportJson,
   onExportCsv,
@@ -100,7 +87,7 @@ export function SettingsPage({
   const csvInputRef = useRef<HTMLInputElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [confirmMigrate, setConfirmMigrate] = useState(false);
+  const [masterViewOpen, setMasterViewOpen] = useState(false);
 
   const [sbUrl, setSbUrl] = useState(supabaseConfig.projectUrl);
   const [sbKey, setSbKey] = useState(supabaseConfig.anonKey);
@@ -116,11 +103,6 @@ export function SettingsPage({
   const [pasteLinkInput, setPasteLinkInput] = useState('');
   const [showPasteInput, setShowPasteInput] = useState(false);
   const [pasteHint, setPasteHint] = useState('');
-
-  const [urlInput, setUrlInput] = useState(sheetsConfig.webAppUrl);
-  const [pinInput, setPinInput] = useState(sheetsConfig.pin);
-  const [showPin, setShowPin] = useState(false);
-  const [connecting, setConnecting] = useState(false);
   const [refreshPhase, setRefreshPhase] = useState<'idle' | 'running' | 'done'>('idle');
 
   useEffect(() => {
@@ -131,22 +113,32 @@ export function SettingsPage({
     if (supabaseConfig.projectUrl && supabaseConfig.anonKey) {
       setEditConnInfo(false);
     }
-  }, [supabaseConfig.projectUrl, supabaseConfig.anonKey, supabaseConfig.userEmail, supabaseConfig.sessionOnly]);
+  }, [
+    supabaseConfig.projectUrl,
+    supabaseConfig.anonKey,
+    supabaseConfig.userEmail,
+    supabaseConfig.sessionOnly,
+  ]);
 
   useEffect(() => {
-    if (!supabaseConfig.enabled && supabaseConfig.projectUrl && supabaseConfig.anonKey && supabaseConfig.userEmail) {
+    if (
+      !supabaseConfig.enabled &&
+      supabaseConfig.projectUrl &&
+      supabaseConfig.anonKey &&
+      supabaseConfig.userEmail
+    ) {
       const timer = window.setTimeout(() => passwordInputRef.current?.focus(), 60);
       return () => window.clearTimeout(timer);
     }
-  }, [supabaseConfig.enabled, supabaseConfig.projectUrl, supabaseConfig.anonKey, supabaseConfig.userEmail]);
-
-  useEffect(() => {
-    setUrlInput(sheetsConfig.webAppUrl);
-    setPinInput(sheetsConfig.pin);
-  }, [sheetsConfig.webAppUrl, sheetsConfig.pin]);
+  }, [
+    supabaseConfig.enabled,
+    supabaseConfig.projectUrl,
+    supabaseConfig.anonKey,
+    supabaseConfig.userEmail,
+  ]);
 
   const isSupabaseConnected = supabaseConfig.enabled;
-  const isSheetsConnected = !isSupabaseConnected && sheetsConfig.mode === 'sheets';
+  const isDummyActive = !isSupabaseConnected || demoPreviewMode;
 
   const handleSupabaseSubmit = async () => {
     setSbConnecting(true);
@@ -164,15 +156,6 @@ export function SettingsPage({
     }
   };
 
-  const handleConnectSubmit = async () => {
-    setConnecting(true);
-    try {
-      await onConnectSheets(urlInput.trim(), pinInput.trim());
-    } finally {
-      setConnecting(false);
-    }
-  };
-
   return (
     <div className="p-4 md:p-6 md:max-w-4xl md:mx-auto space-y-5 text-xs">
       <div className="hidden md:block border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4">
@@ -180,9 +163,10 @@ export function SettingsPage({
           설정
         </h1>
         <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-1">
-          화면 테마, Supabase DB / Google 시트 연결, 데이터 백업 및 복원을 관리합니다.
+          화면 테마, Supabase DB 연결 및 테스트 더미 모드 전환, 데이터 백업·엑셀(CSV) 내보내기를 관리합니다.
         </p>
       </div>
+
       {/* 화면 테마 선택 (일반 모드 / 다크 모드) */}
       <section className="space-y-1.5">
         <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">화면 테마</div>
@@ -216,34 +200,79 @@ export function SettingsPage({
         </div>
       </section>
 
-      {/* Supabase (PostgreSQL) DB 연동 패널 */}
+      {/* Supabase (PostgreSQL) DB 연동 & 쉬운 더미 모드 전환 */}
       <section className="space-y-1.5">
         <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
-          <span>Supabase DB 연동 (PostgreSQL)</span>
+          <span>Supabase DB 연결 · 데이터 모드</span>
           <span
             className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-              isSupabaseConnected
+              isSupabaseConnected && !demoPreviewMode
                 ? 'bg-[#34c759]/15 text-[#248a3d] dark:text-[#30d158]'
-                : 'bg-[#e5e5ea] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
+                : demoPreviewMode && isSupabaseConnected
+                  ? 'bg-[#ff9500]/15 text-[#c93400] dark:text-[#ff9f0a]'
+                  : 'bg-[#e5e5ea] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
             }`}
           >
-            {isSupabaseConnected ? 'DB 연결됨' : '미연결'}
+            {isSupabaseConnected && !demoPreviewMode
+              ? '실제 DB 사용 중'
+              : demoPreviewMode && isSupabaseConnected
+                ? '테스트 더미 모드'
+                : '미연결 (더미 모드)'}
           </span>
         </div>
 
         <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
+          {/* 로그인 유지 상태에서 1탭 실제 DB ↔ 더미 모드 전환 */}
+          {isSupabaseConnected && onToggleDemoMode && (
+            <div className="p-3 bg-[#f9f9fb] dark:bg-[#242426] space-y-2">
+              <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl font-semibold">
+                <button
+                  type="button"
+                  onClick={() => onToggleDemoMode(false)}
+                  className={`py-2 rounded-[10px] cursor-pointer transition ${
+                    !demoPreviewMode
+                      ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                      : 'text-[#636366] dark:text-[#98989d]'
+                  }`}
+                >
+                  실제 DB (운영)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleDemoMode(true)}
+                  className={`py-2 rounded-[10px] cursor-pointer transition ${
+                    demoPreviewMode
+                      ? 'bg-[#ff9500] text-white shadow-xs'
+                      : 'text-[#636366] dark:text-[#98989d]'
+                  }`}
+                >
+                  더미 모드 (테스트)
+                </button>
+              </div>
+              <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed px-0.5">
+                {demoPreviewMode
+                  ? '지금은 테스트용 가짜 데이터로 동작하며, 실제 DB는 안전하게 보존됩니다.'
+                  : '비밀번호를 다시 입력하지 않고도 언제든 테스트용 더미 모드로 전환해 볼 수 있습니다.'}
+              </p>
+            </div>
+          )}
+
           <div className="px-4 py-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <Database
                 className={`w-4 h-4 shrink-0 ${
-                  isSupabaseConnected ? 'text-[#34c759]' : 'text-[#8e8e93]'
+                  isSupabaseConnected && !demoPreviewMode
+                    ? 'text-[#34c759]'
+                    : demoPreviewMode && isSupabaseConnected
+                      ? 'text-[#ff9500]'
+                      : 'text-[#8e8e93]'
                 }`}
               />
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#1c1c1e] dark:text-[#f2f2f7]">
                   {isSupabaseConnected
-                    ? `연결됨 (${supabaseConfig.userEmail || '로그인됨'})`
-                    : '정식 관계형 DB 로그인'}
+                    ? `계정 연결됨 (${supabaseConfig.userEmail || '로그인됨'})`
+                    : 'Supabase DB 로그인'}
                 </div>
                 <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] truncate">
                   {isSupabaseConnected && supabaseConfig.lastSyncedAt
@@ -252,11 +281,9 @@ export function SettingsPage({
                 </div>
               </div>
             </div>
-            {isSupabaseConnected && (
-              <span className="px-2.5 py-1 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-xs font-bold tabular-nums text-[#007aff] dark:text-[#409cff] shrink-0">
-                총 {entryCount}건
-              </span>
-            )}
+            <span className="px-2.5 py-1 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-xs font-bold tabular-nums text-[#007aff] dark:text-[#409cff] shrink-0">
+              총 {entryCount}건
+            </span>
           </div>
 
           {!isSupabaseConnected ? (
@@ -305,7 +332,9 @@ export function SettingsPage({
                         }
                       } catch {
                         setShowPasteInput(true);
-                        setPasteHint('자동 읽기가 제한되었습니다. 아래 칸에 길게 눌러 붙여넣고 [적용]을 눌러 주세요.');
+                        setPasteHint(
+                          '자동 읽기가 제한되었습니다. 아래 칸에 길게 눌러 붙여넣고 [적용]을 눌러 주세요.',
+                        );
                       }
                     }}
                     className="w-full py-2 rounded-xl bg-white dark:bg-[#1c1c1e] border border-[#d1d1d6] dark:border-[#38383a] text-[#007aff] dark:text-[#409cff] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]"
@@ -349,7 +378,9 @@ export function SettingsPage({
                 <div className="px-4 py-2.5 flex items-center justify-between gap-2 bg-[#f9f9fb] dark:bg-[#242426]">
                   <span className="text-[11px] font-medium text-[#248a3d] dark:text-[#57c283] flex items-center gap-1.5 min-w-0 truncate">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">DB 연결 정보 입력됨 ({sbUrl.replace(/^https:\/\//, '')})</span>
+                    <span className="truncate">
+                      DB 연결 정보 입력됨 ({sbUrl.replace(/^https:\/\//, '')})
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -495,9 +526,9 @@ export function SettingsPage({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  disabled={syncing}
+                  disabled={syncing || demoPreviewMode}
                   onClick={() => void onSyncSupabase()}
-                  className="py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  className="py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                   <span>{syncing ? '새로고침 중...' : 'DB 새로고침'}</span>
@@ -529,45 +560,6 @@ export function SettingsPage({
                   <span>PC 즐겨찾기용 빠른 로그인 링크 복사 (이메일 포함)</span>
                 </button>
               )}
-              {sheetsConfig.webAppUrl && (
-                !confirmMigrate ? (
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => setConfirmMigrate(true)}
-                    className="w-full py-2.5 rounded-xl bg-[#34c759]/12 text-[#248a3d] dark:text-[#30d158] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>연결된 Google 시트 데이터 가져오기 (1회 이관)</span>
-                  </button>
-                ) : (
-                  <div className="p-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] space-y-2">
-                    <div className="text-[11px] font-medium text-[#1c1c1e] dark:text-[#f2f2f7] leading-relaxed">
-                      저장된 Google 시트(원장·기초잔액·월정산)를 Supabase DB로 가져옵니다. (기존 Google 시트는 수정하지 않습니다)
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmMigrate(false)}
-                        className="flex-1 py-1.5 rounded-lg bg-white dark:bg-[#1c1c1e] text-[#636366] dark:text-[#98989d] text-[11px] font-semibold cursor-pointer"
-                      >
-                        취소
-                      </button>
-                      <button
-                        type="button"
-                        disabled={syncing}
-                        onClick={() => {
-                          setConfirmMigrate(false);
-                          void onMigrateFromSheets();
-                        }}
-                        className="flex-1 py-1.5 rounded-lg bg-[#34c759] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                      >
-                        {syncing ? '이관 중...' : '가져오기 실행'}
-                      </button>
-                    </div>
-                  </div>
-                )
-              )}
               <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed space-y-0.5">
                 <p>※ 공유·즐겨찾기 링크에는 비밀번호가 절대 포함되지 않습니다.</p>
                 <p>• PC 웹 즐겨찾기: 위 링크를 주소창에 붙여넣어 북마크해 두면 다음부터 비밀번호만 입력해 바로 로그인</p>
@@ -584,219 +576,40 @@ export function SettingsPage({
         </div>
       </section>
 
-      {/* 4단계: Google 시트 연동 패널 */}
-      <section className="space-y-1.5">
+      {/* 모바일 전용 기준정보 조회 (읽기 전용 팝업) */}
+      <section className="md:hidden space-y-1.5">
         <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
-          <span>Google 시트 연동 (기존 방식)</span>
-          <span
-            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-              isSheetsConnected
-                ? 'bg-[#34c759]/15 text-[#248a3d] dark:text-[#30d158]'
-                : 'bg-[#e5e5ea] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d]'
-            }`}
-          >
-            {isSheetsConnected ? '시트 연결됨' : isSupabaseConnected ? '비활성' : '로컬 더미 모드'}
-          </span>
-        </div>
-
-        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
-          {/* 상태 요약 행 */}
-          <div className="px-4 py-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {isSheetsConnected ? (
-                <Cloud className="w-4 h-4 text-[#34c759] shrink-0" />
-              ) : (
-                <CloudOff className="w-4 h-4 text-[#8e8e93] shrink-0" />
-              )}
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#1c1c1e] dark:text-[#f2f2f7]">
-                  {isSheetsConnected ? 'Google 시트와 실시간 연결 중' : '브라우저 임시 저장소 사용 중'}
-                </div>
-                <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] truncate">
-                  {isSheetsConnected && sheetsConfig.lastSyncedAt
-                    ? `마지막 동기화: ${sheetsConfig.lastSyncedAt}`
-                    : `포함 연도: ${yearsSummary || '없음'}`}
-                </div>
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-xs font-bold tabular-nums text-[#007aff] dark:text-[#409cff] shrink-0">
-              총 {entryCount}건
-            </span>
-          </div>
-
-          {/* 웹앱 URL 입력 */}
-          <label className="px-4 py-3 flex flex-col gap-1.5">
-            <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
-              Apps Script 웹앱 URL
-            </span>
-            <input
-              type="url"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://script.google.com/macros/s/.../exec"
-              className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
-            />
-          </label>
-
-          {/* 접속 암호 PIN 입력 */}
-          <div className="px-4 py-3 flex items-center justify-between gap-3">
-            <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d] shrink-0">
-              접속 암호 (LEDGER_PIN)
-            </span>
-            <div className="flex items-center gap-1.5">
-              <input
-                type={showPin ? 'text' : 'password'}
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                placeholder="설정 시 입력"
-                className="w-36 text-right rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-1.5 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
-              />
-              <button
-                type="button"
-                aria-label={showPin ? '암호 숨기기' : '암호 보기'}
-                onClick={() => setShowPin((v) => !v)}
-                className="p-2 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d] cursor-pointer"
-              >
-                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {/* 저장 전송 방식 선택 */}
-          <div className="px-4 py-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
-                시트 저장 전송 방식
-              </span>
-              <span className="text-[11px] font-semibold text-[#007aff] dark:text-[#409cff]">
-                앱 저장은 항상 0초 즉시 완료
-              </span>
-            </div>
-            <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl font-semibold">
-              <button
-                type="button"
-                onClick={() => onChangeSyncMode('instant_bg')}
-                className={`py-1.5 rounded-[10px] text-[11px] cursor-pointer transition ${
-                  sheetsConfig.syncMode === 'instant_bg'
-                    ? 'bg-white dark:bg-[#1c1c1e] text-[#1c1c1e] dark:text-[#f2f2f7] shadow-xs'
-                    : 'text-[#636366] dark:text-[#98989d]'
-                }`}
-              >
-                즉시 백그라운드 전송
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeSyncMode('batch_1m')}
-                className={`py-1.5 rounded-[10px] text-[11px] cursor-pointer transition ${
-                  sheetsConfig.syncMode === 'batch_1m'
-                    ? 'bg-white dark:bg-[#1c1c1e] text-[#1c1c1e] dark:text-[#f2f2f7] shadow-xs'
-                    : 'text-[#636366] dark:text-[#98989d]'
-                }`}
-              >
-                1분 배치 모아서 전송
-              </button>
-            </div>
-          </div>
-
-          {/* 연결 / 동기화 / 공유 링크 / 해제 버튼 */}
-          <div className="p-3 space-y-2">
-            {!isSheetsConnected ? (
-              <button
-                type="button"
-                disabled={connecting || !urlInput.trim()}
-                onClick={() => void handleConnectSubmit()}
-                className="w-full py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs cursor-pointer disabled:opacity-40"
-              >
-                {connecting ? '연결 확인 중...' : '연결 테스트 및 시트 연결'}
-              </button>
-            ) : (
-              <>
-                {pendingCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => void onFlushPending()}
-                    className="w-full py-2.5 rounded-xl bg-[#ff9500] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {syncing
-                        ? '전송 중...'
-                        : `대기 중인 ${pendingCount}건 지금 바로 시트에 보내기`}
-                    </span>
-                  </button>
-                )}
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => void onSyncSheets()}
-                    className="py-2.5 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    <span>{syncing ? '동기화 중...' : '시트 새로고침'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={() => void onDisconnectSheets()}
-                    className="py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#ff3b30] dark:text-[#ff453a] font-semibold text-xs cursor-pointer"
-                  >
-                    연결 해제 (더미로)
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void onCopyShareLink()}
-                  className="w-full py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#007aff] dark:text-[#409cff] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>배우자(와이프)용 빠른 연결 링크 복사</span>
-                </button>
-              </>
-            )}
-            <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
-              ※ 처음에는 사본 시트로 먼저 테스트하신 뒤, 실사용 시트로 전환하는 것을 권장합니다.
-              URL과 암호는 이 기기 브라우저에만 저장됩니다.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* 코드마스터 (읽기 전용) */}
-      <section className="space-y-1.5">
-        <div className="px-1 flex items-center justify-between font-semibold text-[#636366] dark:text-[#98989d]">
-          <span>통장 코드마스터</span>
-          <span className="inline-flex items-center gap-1 text-[#8e8e93] dark:text-[#98989d]">
+          <span>기준정보</span>
+          <span className="inline-flex items-center gap-1 text-[#8e8e93] dark:text-[#98989d] font-normal">
             <Lock className="w-3 h-3" />
-            시트 원본 · 읽기 전용
+            읽기 전용
           </span>
         </div>
-        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
-          {codeMaster.map((item) => (
-            <div key={item.code} className="px-4 py-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-6 h-6 rounded-lg bg-[#f2f2f7] dark:bg-[#2c2c2e] font-mono font-bold text-[#1c1c1e] dark:text-[#f2f2f7] flex items-center justify-center shrink-0">
-                  {item.code}
-                </span>
-                <span className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
-                  {item.name}
-                </span>
+        <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setMasterViewOpen(true)}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <Database className="w-4 h-4 text-[#007aff] dark:text-[#409cff]" />
+              <div>
+                <div className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
+                  기준정보 조회
+                </div>
+                <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
+                  통장 {codeMaster.length}개 · 기초잔액 {openingBalances.length}건 · 월정산·고정지출 확인
+                </div>
               </div>
-              <span className="text-[#8e8e93] dark:text-[#98989d] truncate">{item.memo}</span>
             </div>
-          ))}
+            <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
+          </button>
         </div>
-        <p className="px-1 text-[11px] text-[#8e8e93] dark:text-[#98989d]">
-          통장 이름과 코드 추가·수정은 Google 시트 [코드마스터] 탭 1곳에서만 관리합니다.
-        </p>
       </section>
 
       {/* 앱 수동 새로고침 */}
       <section className="space-y-1.5">
-        <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
-          앱 새로고침
-        </div>
+        <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">앱 새로고침</div>
         <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs">
           <button
             type="button"
@@ -889,46 +702,42 @@ export function SettingsPage({
             <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
           </button>
 
-          {!isSheetsConnected && (
-            <>
-              <button
-                type="button"
-                onClick={() => jsonInputRef.current?.click()}
-                className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <Upload className="w-4 h-4 text-[#007aff] dark:text-[#409cff]" />
-                  <div>
-                    <div className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
-                      백업 파일에서 복원하기
-                    </div>
-                    <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
-                      저장해 둔 JSON 백업 파일 불러오기
-                    </div>
-                  </div>
+          <button
+            type="button"
+            onClick={() => jsonInputRef.current?.click()}
+            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#f9f9fb] dark:hover:bg-[#2c2c2e] cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <Upload className="w-4 h-4 text-[#007aff] dark:text-[#409cff]" />
+              <div>
+                <div className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
+                  백업 파일에서 복원하기
                 </div>
-                <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
-              </button>
-              <input
-                ref={jsonInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void onImportJson(file);
-                  e.target.value = '';
-                }}
-              />
-            </>
-          )}
+                <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
+                  저장해 둔 JSON 백업 파일 불러오기
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#c7c7cc] dark:text-[#636366]" />
+          </button>
+          <input
+            ref={jsonInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void onImportJson(file);
+              e.target.value = '';
+            }}
+          />
         </div>
       </section>
 
-      {/* CSV 내보내기 / 불러오기 */}
+      {/* 엑셀(CSV) 내보내기 / 불러오기 */}
       <section className="space-y-1.5">
         <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
-          엑셀 · 구글시트용 CSV
+          엑셀(CSV) 내보내기 · 불러오기
         </div>
         <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-hidden shadow-2xs">
           <button
@@ -940,10 +749,10 @@ export function SettingsPage({
               <Download className="w-4 h-4 text-[#34c759]" />
               <div>
                 <div className="text-sm font-medium text-[#1c1c1e] dark:text-[#f2f2f7]">
-                  {year}년 사용일지 CSV 내보내기
+                  {year}년 사용일지 엑셀(CSV) 내보내기
                 </div>
                 <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
-                  9개 컬럼(유형~정렬기준) 시트 호환 형식
+                  엑셀에서 한글 깨짐 없이 바로 열림 (UTF-8)
                 </div>
               </div>
             </div>
@@ -962,7 +771,7 @@ export function SettingsPage({
                   CSV 파일 불러오기
                 </div>
                 <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">
-                  2025(6컬럼) · 2026/2027(9컬럼) 모두 호환
+                  6컬럼·9컬럼 사용일지 CSV 파일 일괄 등록
                 </div>
               </div>
             </div>
@@ -982,11 +791,11 @@ export function SettingsPage({
         </div>
       </section>
 
-      {/* 테스트용 더미 데이터 초기화 (로컬 더미 모드에서만 표시) */}
-      {!isSheetsConnected && !isSupabaseConnected && (
+      {/* 테스트용 더미 데이터 초기화 (더미 모드일 때만 표시) */}
+      {isDummyActive && (
         <section className="space-y-1.5">
           <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
-            테스트 도구 (로컬 더미 모드 전용)
+            테스트 도구 (더미 모드 전용)
           </div>
           <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs">
             {!confirmReset ? (
@@ -1001,7 +810,7 @@ export function SettingsPage({
             ) : (
               <div className="p-3.5 flex items-center justify-between gap-2 bg-[#fff5f5] dark:bg-[#ff453a]/15">
                 <span className="text-xs font-medium text-[#ff3b30] dark:text-[#ff6961]">
-                  입력한 테스트 거래가 처음 샘플로 초기화됩니다.
+                  입력한 테스트 거래가 처음 샘플로 초기화됩니다. (실제 DB 영향 없음)
                 </span>
                 <div className="flex gap-2 shrink-0">
                   <button
@@ -1057,6 +866,14 @@ export function SettingsPage({
       <footer className="pt-2 pb-4 text-center text-[11px] text-[#8e8e93] dark:text-[#636366] tabular-nums">
         부부가계부 · v{APP_VERSION}
       </footer>
+
+      <MobileMasterViewModal
+        open={masterViewOpen}
+        onClose={() => setMasterViewOpen(false)}
+        repository={demoPreviewMode ? null : supabaseRepository}
+        codeMaster={codeMaster}
+        openingBalances={openingBalances}
+      />
     </div>
   );
 }

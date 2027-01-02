@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Delete, X } from 'lucide-react';
 import { evalCalcExpression } from '../domain/calculations';
+import { findDuplicateEntries, type DuplicateMatch } from '../domain/duplicateCheck';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import type {
   AccountCode,
@@ -22,6 +23,7 @@ import { AccountSelect } from './AccountSelect';
 interface EntryModalProps {
   open: boolean;
   codeMaster: readonly CodeMasterItem[];
+  existingEntries?: readonly JournalEntry[];
   editingEntry: JournalEntry | null;
   counterpartEntry: JournalEntry | null;
   defaultYear: number;
@@ -69,6 +71,7 @@ const CALC_KEYS: readonly { label: string; kind: 'op' | 'num' | 'eq' | 'back' | 
 export function EntryModal({
   open,
   codeMaster,
+  existingEntries = [],
   editingEntry,
   counterpartEntry,
   defaultYear,
@@ -99,6 +102,10 @@ export function EntryModal({
   const [memo, setMemo] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [duplicateConfirm, setDuplicateConfirm] = useState<{
+    draft: EntryDraft;
+    matches: DuplicateMatch[];
+  } | null>(null);
 
   const dateInputRef = useRef<HTMLInputElement>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
@@ -116,6 +123,7 @@ export function EntryModal({
     setErrorMsg('');
     setSubmitting(false);
     setActivePicker('none');
+    setDuplicateConfirm(null);
 
     if (editingEntry) {
       let nextMode: EntryMode = editingEntry.deposit > 0 ? 'deposit' : 'withdraw';
@@ -196,22 +204,38 @@ export function EntryModal({
     return () => window.clearTimeout(timer);
   }, [open, isDesktop, editingEntry]);
 
-  // PC 모달 ESC 닫기 + Ctrl+Enter 즉시 저장
-  const submitRef = useRef<() => Promise<void>>(async () => {});
+  // PC 모달 ESC 닫기 + Ctrl+Enter 즉시 저장 + 중복확인 Y/N 단축키
+  const submitRef = useRef<(skipDuplicateCheck?: boolean) => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (!open || !isDesktop) return;
     const handleKey = (event: KeyboardEvent) => {
+      if (duplicateConfirm) {
+        if (event.key === 'Escape' || event.key === 'n' || event.key === 'N') {
+          event.preventDefault();
+          event.stopPropagation();
+          setDuplicateConfirm(null);
+        } else if (
+          (event.key === 'Enter' || event.key === 'y' || event.key === 'Y') &&
+          !submitting
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          setDuplicateConfirm(null);
+          void submitRef.current(true);
+        }
+        return;
+      }
       if (event.key === 'Escape') {
         onClose();
       } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !submitting) {
         event.preventDefault();
-        void submitRef.current();
+        void submitRef.current(false);
       }
     };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, isDesktop, onClose, submitting]);
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
+  }, [open, isDesktop, onClose, submitting, duplicateConfirm]);
 
   if (!open) return null;
 
@@ -308,11 +332,11 @@ export function EntryModal({
     const now = new Date();
     applyDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
     if (!isDesktop) {
-      setActivePicker('none');
+      setActivePicker('amount');
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (skipDuplicateCheck = false) => {
     setErrorMsg('');
     let targetYear = year;
     let targetMonth = month;
@@ -356,23 +380,30 @@ export function EntryModal({
     const maxDayInMonth = new Date(targetYear, targetMonth, 0).getDate();
     const safeDay = Math.max(1, Math.min(targetDay, maxDayInMonth));
 
+    const draft: EntryDraft = {
+      mode,
+      year: targetYear,
+      month: targetMonth,
+      day: safeDay,
+      code,
+      fromCode,
+      toCode,
+      amount: evaluatedAmount,
+      desc: desc.trim(),
+      memo: memo.trim(),
+    };
+
+    if (!skipDuplicateCheck) {
+      const matches = findDuplicateEntries(existingEntries, draft, editingEntry);
+      if (matches.length > 0) {
+        setDuplicateConfirm({ draft, matches });
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
-      await onSave(
-        {
-          mode,
-          year: targetYear,
-          month: targetMonth,
-          day: safeDay,
-          code,
-          fromCode,
-          toCode,
-          amount: evaluatedAmount,
-          desc: desc.trim(),
-          memo: memo.trim(),
-        },
-        editingEntry,
-      );
+      await onSave(draft, editingEntry);
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '저장 중 문제가 발생했습니다.');
@@ -410,6 +441,81 @@ export function EntryModal({
   const daysInPickerMonth = new Date(pickerYear, pickerMonth, 0).getDate();
   const parsedDateText = parseYyyyMmDd(dateText);
   const trailingCells = 42 - (firstDow + daysInPickerMonth);
+  const accountNameMap = new Map(codeMaster.map((c) => [c.code, c.name]));
+
+  const duplicateDialog = duplicateConfirm ? (
+    <div
+      className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-5"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="동일 내역 확인"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setDuplicateConfirm(null);
+      }}
+    >
+      <div className="w-full max-w-sm rounded-2xl md:rounded-xl bg-white dark:bg-[#1c1c1e] md:dark:bg-[#252525] border border-[#e5e5ea] md:border-[#e3e3e0] dark:border-[#38383a] shadow-2xl p-5 space-y-4 text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
+        <div className="space-y-1">
+          <h3 className="text-sm font-bold">동일 내역 확인</h3>
+          <p className="text-xs text-[#636366] md:text-[#787774] dark:text-[#aeaeb2] leading-relaxed">
+            동일내역이 등록되어있습니다. 등록하시겠습니까?
+          </p>
+        </div>
+
+        <div className="rounded-xl md:rounded-lg bg-[#f2f2f7] md:bg-[#f7f7f5] dark:bg-[#2c2c2e] p-3 space-y-2 max-h-36 overflow-y-auto text-[11px]">
+          {duplicateConfirm.matches.slice(0, 3).map((m) => {
+            const nameA = accountNameMap.get(m.entry.code) ?? m.entry.code;
+            const nameB = m.counterpart
+              ? accountNameMap.get(m.counterpart.code) ?? m.counterpart.code
+              : '';
+            const amt = m.entry.deposit > 0 ? m.entry.deposit : m.entry.withdraw;
+            return (
+              <div key={m.entry.id} className="flex items-center justify-between gap-2 tabular-nums">
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">
+                    {m.entry.year}.{pad2(m.entry.month)}.{pad2(m.entry.day)} ·{' '}
+                    {m.counterpart
+                      ? `${nameA} ${m.isReverseTransfer ? '↔' : '→'} ${nameB}`
+                      : nameA}
+                  </div>
+                  <div className="text-[#8e8e93] dark:text-[#98989d] truncate">
+                    {m.entry.desc}
+                    {m.isReverseTransfer ? ' (역방향 이체)' : ''}
+                  </div>
+                </div>
+                <span className="font-bold shrink-0">{formatKrw(amt)}</span>
+              </div>
+            );
+          })}
+          {duplicateConfirm.matches.length > 3 && (
+            <div className="text-[10px] text-[#8e8e93] text-right">
+              외 {duplicateConfirm.matches.length - 3}건 더 있음
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setDuplicateConfirm(null)}
+            className="py-2.5 md:py-2 rounded-xl md:rounded-lg bg-[#f2f2f7] md:bg-white dark:bg-[#2c2c2e] border border-[#e5e5ea] md:border-[#e3e3e0] dark:border-[#38383a] text-xs font-semibold cursor-pointer hover:bg-[#e8e8e4] dark:hover:bg-[#3a3a3c]"
+          >
+            아니오
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              setDuplicateConfirm(null);
+              void handleSubmit(true);
+            }}
+            className="py-2.5 md:py-2 rounded-xl md:rounded-lg bg-[#007aff] md:bg-[#37352f] dark:bg-[#0a84ff] md:dark:bg-[#e6e6e4] text-white md:dark:text-[#191919] text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            예, 등록
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   // --------------------------------------------------------------------------
   // PC 전용: 크기 고정(700x568) 2열 노션 다이얼로그
@@ -422,9 +528,10 @@ export function EntryModal({
         aria-modal="true"
         aria-label="가계부 입력"
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) onClose();
+          if (e.target === e.currentTarget && !duplicateConfirm) onClose();
         }}
       >
+        {duplicateDialog}
         <div className="w-[700px] max-w-[92vw] h-[568px] max-h-[90vh] bg-white dark:bg-[#202020] rounded-xl border border-[#e3e3e0] dark:border-[#333333] shadow-2xl flex flex-col overflow-visible text-[#37352f] dark:text-[#e6e6e4]">
           {/* 깔끔한 고정 상단 헤더 (거래 구분 탭은 아래 입력 영역으로 이동) */}
           <header className="px-5 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#242424] rounded-t-xl flex items-center justify-between gap-4 shrink-0">
@@ -839,6 +946,7 @@ export function EntryModal({
       aria-modal="true"
       aria-label="가계부 입력"
     >
+      {duplicateDialog}
       <div className="w-full h-full pt-[var(--ios-top-edge,0px)] bg-[#f2f2f7] dark:bg-[#141416] flex flex-col overflow-hidden">
         {/* 상단 헤더 */}
         <header className="bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#2c2c2e] px-4 py-3.5 flex items-center justify-between shrink-0">
@@ -1070,7 +1178,7 @@ export function EntryModal({
 
         {/* 하단 인라인 달력 피커 */}
         {activePicker === 'date' && (
-          <div className="bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#38383a] shrink-0">
+          <div className="bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#38383a] shrink-0 pb-[max(32px,calc(22px+env(safe-area-inset-bottom)))]">
             <div className="px-4 py-2.5 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-b border-[#e5e5ea] dark:border-[#38383a] flex items-center justify-between text-xs">
               <span className="font-semibold text-[#1c1c1e] dark:text-[#f2f2f7]">날짜</span>
               <div className="flex items-center gap-4">
@@ -1155,7 +1263,7 @@ export function EntryModal({
                     type="button"
                     onClick={() => {
                       applyDate(pickerYear, pickerMonth, d);
-                      setActivePicker('none');
+                      setActivePicker('amount');
                     }}
                     className={`h-9 rounded-xl text-sm font-semibold tabular-nums cursor-pointer transition ${
                       isSelected
@@ -1175,9 +1283,9 @@ export function EntryModal({
           </div>
         )}
 
-        {/* 하단 계산기 키패드 (모바일 전용 · 금액 행 터치 시에만 표시) */}
+        {/* 하단 계산기 키패드 (모바일 전용 · 아이폰 하단 네비게이션바 여백 확보) */}
         {activePicker === 'amount' && (
-          <div className="bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#38383a] shrink-0">
+          <div className="bg-white dark:bg-[#1c1c1e] border-t border-[#d1d1d6] dark:border-[#38383a] shrink-0 pb-[max(32px,calc(22px+env(safe-area-inset-bottom)))]">
             <div className="px-4 py-2 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-b border-[#e5e5ea] dark:border-[#38383a] flex items-center justify-between text-xs">
               <span className="font-semibold text-[#636366] dark:text-[#98989d]">
                 금액:{' '}

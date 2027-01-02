@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
-import type { CodeMasterItem, JournalEntry } from '../types/ledger';
+import type { AccountCode, CodeMasterItem, JournalEntry } from '../types/ledger';
 import { formatKrw, getDayOfWeekLong, pad2 } from '../utils/format';
 
 interface DayDetailSheetProps {
@@ -10,6 +10,7 @@ interface DayDetailSheetProps {
   daysInMonth: number;
   entries: readonly JournalEntry[];
   codeMaster: readonly CodeMasterItem[];
+  accountFilter?: AccountCode | 'ALL';
   onClose: () => void;
   onChangeDay: (nextDay: number) => void;
   onAddNew: () => void;
@@ -27,6 +28,7 @@ export function DayDetailSheet({
   daysInMonth,
   entries,
   codeMaster,
+  accountFilter = 'ALL',
   onClose,
   onChangeDay,
   onAddNew,
@@ -35,9 +37,20 @@ export function DayDetailSheet({
   if (!open) return null;
 
   const accountMap = new Map(codeMaster.map((c) => [c.code, c]));
-  const dayEntries = entries.filter((e) => e.year === year && e.month === month && e.day === day);
-  const extIn = dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.deposit, 0);
-  const extOut = dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.withdraw, 0);
+  const selectedCode = accountFilter === 'ALL' ? null : accountFilter;
+  const dayEntries = entries.filter(
+    (e) =>
+      e.year === year &&
+      e.month === month &&
+      e.day === day &&
+      (!selectedCode || e.code === selectedCode),
+  );
+  const extIn = selectedCode
+    ? dayEntries.reduce((s, e) => s + e.deposit, 0)
+    : dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.deposit, 0);
+  const extOut = selectedCode
+    ? dayEntries.reduce((s, e) => s + e.withdraw, 0)
+    : dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.withdraw, 0);
 
   return (
     <div
@@ -132,7 +145,7 @@ export function DayDetailSheet({
         </div>
 
         {/* 하단 조작 바 */}
-        <div className="px-5 pt-3 pb-[calc(14px+env(safe-area-inset-bottom))] border-t border-[#e5e5ea] dark:border-[#2c2c2e] bg-white dark:bg-[#1c1c1e] flex items-center justify-between shrink-0">
+        <div className="px-5 pt-3 pb-[max(26px,calc(16px+env(safe-area-inset-bottom)))] border-t border-[#e5e5ea] dark:border-[#2c2c2e] bg-white dark:bg-[#1c1c1e] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-6">
             <button
               type="button"

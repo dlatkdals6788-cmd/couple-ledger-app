@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import {
+  calculateAnnualAccountMatrix,
   calculatePcPlanTotals,
   calculateStatsAggregation,
 } from '../domain/calculations';
@@ -22,12 +23,27 @@ interface StatsPageProps {
   pcPlans: readonly PcMonthlySettlementPlan[];
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onPrevYear?: () => void;
+  onNextYear?: () => void;
+  onSelectMonth?: (nextMonth: number) => void;
+  onNotify?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
-type StatsTab = 'agg' | 'plan';
+type StatsTab = 'agg' | 'annual' | 'plan';
+type AnnualViewMode = 'balance' | 'in' | 'out' | 'detail';
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value);
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 /**
- * ③ 통계: 집계표(B19~Q32 원장 실시간 집계) + 월 정산(B3~N16 PC 시트 읽기 전용 조회)
+ * ③ 통계
+ * - PC: 집계표 | 연간 표 (1~12월) | 월 정산
+ * - 모바일: 집계표 | 월 정산
  */
 export function StatsPage({
   year,
@@ -38,8 +54,13 @@ export function StatsPage({
   pcPlans,
   onPrevMonth,
   onNextMonth,
+  onPrevYear,
+  onNextYear,
+  onSelectMonth,
+  onNotify,
 }: StatsPageProps) {
   const [tab, setTab] = useState<StatsTab>('agg');
+  const [annualMode, setAnnualMode] = useState<AnnualViewMode>('balance');
 
   const allAggRows = calculateStatsAggregation(entries, codeMaster, year, month, openingBalances);
   const aggRows = allAggRows.filter(
@@ -54,37 +75,138 @@ export function StatsPage({
   const totalBalance = aggRows.reduce((s, r) => s + r.endingBalance, 0);
   const maxBalance = Math.max(...aggRows.map((r) => Math.max(0, r.endingBalance)), 1);
 
+  const annualMatrix = useMemo(
+    () => calculateAnnualAccountMatrix(entries, codeMaster, year, openingBalances),
+    [entries, codeMaster, year, openingBalances],
+  );
+
   const matchedPlan = pcPlans.find((p) => p.year === year && p.month === month);
+  const hasPlanData = Boolean(
+    matchedPlan && (matchedPlan.sangmin.length > 0 || matchedPlan.eunji.length > 0),
+  );
+
+  const handleExportAnnualCsv = () => {
+    const lines: string[] = [];
+    if (annualMode === 'detail') {
+      const header = [
+        '월',
+        ...annualMatrix.rows.flatMap((r) => [
+          `${r.account.code}_${r.account.name}_입금`,
+          `${r.account.code}_${r.account.name}_출금`,
+          `${r.account.code}_${r.account.name}_말잔액`,
+        ]),
+        '합계_입금',
+        '합계_출금',
+        '합계_말잔액',
+      ];
+      lines.push(header.map(escapeCsvCell).join(','));
+      for (let m = 1; m <= 12; m++) {
+        const tot = annualMatrix.monthTotals[m - 1];
+        const row = [
+          `${m}월`,
+          ...annualMatrix.rows.flatMap((r) => {
+            const c = r.months[m - 1];
+            return [c.inSum, c.outSum, c.endingBalance];
+          }),
+          tot.inSum,
+          tot.outSum,
+          tot.endingBalance,
+        ];
+        lines.push(row.map(escapeCsvCell).join(','));
+      }
+      lines.push(
+        [
+          '연간 합계',
+          ...annualMatrix.rows.flatMap((r) => [r.annualInSum, r.annualOutSum, r.yearEndBalance]),
+          annualMatrix.grandInSum,
+          annualMatrix.grandOutSum,
+          annualMatrix.grandYearEndBalance,
+        ]
+          .map(escapeCsvCell)
+          .join(','),
+      );
+    } else {
+      const metricLabel =
+        annualMode === 'balance' ? '월말잔액' : annualMode === 'in' ? '월별입금' : '월별출금';
+      const rightLabel = annualMode === 'balance' ? '연말잔액' : '연간합계';
+      lines.push(
+        ['통장', ...Array.from({ length: 12 }, (_, i) => `${i + 1}월`), rightLabel]
+          .map(escapeCsvCell)
+          .join(','),
+      );
+      for (const r of annualMatrix.rows) {
+        const values = r.months.map((c) =>
+          annualMode === 'balance' ? c.endingBalance : annualMode === 'in' ? c.inSum : c.outSum,
+        );
+        const rightVal =
+          annualMode === 'balance'
+            ? r.yearEndBalance
+            : annualMode === 'in'
+              ? r.annualInSum
+              : r.annualOutSum;
+        lines.push(
+          [`${r.account.code} ${r.account.name}`, ...values, rightVal]
+            .map(escapeCsvCell)
+            .join(','),
+        );
+      }
+      const totalValues = annualMatrix.monthTotals.map((c) =>
+        annualMode === 'balance' ? c.endingBalance : annualMode === 'in' ? c.inSum : c.outSum,
+      );
+      const grandRight =
+        annualMode === 'balance'
+          ? annualMatrix.grandYearEndBalance
+          : annualMode === 'in'
+            ? annualMatrix.grandInSum
+            : annualMatrix.grandOutSum;
+      lines.push([`합계 (${metricLabel})`, ...totalValues, grandRight].map(escapeCsvCell).join(','));
+    }
+
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `연간집계_${year}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    onNotify?.(`${year}년 연간 집계표를 엑셀(CSV)로 내려받았습니다.`);
+  };
+
+  const handleJumpToMonth = (targetMonth: number) => {
+    onSelectMonth?.(targetMonth);
+    setTab('agg');
+  };
+
+  const isAnnual = tab === 'annual';
 
   return (
-    <div className="flex flex-col md:max-w-6xl md:mx-auto md:px-6 md:py-5 md:space-y-4">
+    <div
+      className={`flex flex-col md:mx-auto md:px-6 md:py-5 md:space-y-4 ${
+        isAnnual ? 'md:max-w-[1440px]' : 'md:max-w-6xl'
+      }`}
+    >
       {/* PC 상단 노션 헤더 */}
-      <div className="hidden md:flex md:items-center md:justify-between md:border-b md:border-[#e8e8e5] md:dark:border-[#2f2f2f] md:pb-4">
+      <div className="hidden md:flex md:flex-wrap md:items-center md:justify-between md:gap-3 md:border-b md:border-[#e8e8e5] md:dark:border-[#2f2f2f] md:pb-4">
         <div className="flex items-center gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
-              통계
-            </h1>
-            <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
-              통장별 입출금 집계표와 PC에서 관리하는 월 정산 내역을 확인합니다.
-            </p>
-          </div>
+          <h1 className="text-xl font-bold tracking-tight text-[#37352f] dark:text-[#e6e6e4]">
+            통계
+          </h1>
           <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
             <button
               type="button"
-              aria-label="이전 달"
-              onClick={onPrevMonth}
+              aria-label={isAnnual ? '이전 연도' : '이전 달'}
+              onClick={isAnnual ? (onPrevYear ?? onPrevMonth) : onPrevMonth}
               className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <span className="px-2.5 text-xs font-semibold tabular-nums whitespace-nowrap text-[#37352f] dark:text-[#e6e6e4]">
-              {year}년 {month}월
+              {isAnnual ? `${year}년` : `${year}년 ${month}월`}
             </span>
             <button
               type="button"
-              aria-label="다음 달"
-              onClick={onNextMonth}
+              aria-label={isAnnual ? '다음 연도' : '다음 달'}
+              onClick={isAnnual ? (onNextYear ?? onNextMonth) : onNextMonth}
               className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
@@ -93,28 +215,26 @@ export function StatsPage({
         </div>
 
         <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => setTab('agg')}
-            className={`px-3 py-1.5 rounded-md cursor-pointer transition ${
-              tab === 'agg'
-                ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-            }`}
-          >
-            집계표 (B19~Q32)
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('plan')}
-            className={`px-3 py-1.5 rounded-md cursor-pointer transition ${
-              tab === 'plan'
-                ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-            }`}
-          >
-            월 정산 (B3~N16)
-          </button>
+          {(
+            [
+              ['agg', '집계표'],
+              ['annual', '연간 표 (1~12월)'],
+              ['plan', '월 정산'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`px-3 py-1.5 rounded-md cursor-pointer transition whitespace-nowrap ${
+                tab === key
+                  ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                  : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -148,12 +268,12 @@ export function StatsPage({
             type="button"
             onClick={() => setTab('agg')}
             className={`py-1.5 rounded-[10px] cursor-pointer transition ${
-              tab === 'agg'
+              tab !== 'plan'
                 ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
                 : 'text-[#636366] dark:text-[#98989d]'
             }`}
           >
-            집계표 (B19~Q32)
+            집계표
           </button>
           <button
             type="button"
@@ -164,20 +284,306 @@ export function StatsPage({
                 : 'text-[#636366] dark:text-[#98989d]'
             }`}
           >
-            월 정산 (B3~N16)
+            월 정산
           </button>
         </div>
       </div>
 
       <div className="p-4 md:p-0 space-y-4">
-        {tab === 'agg' ? (
-          <>
-            <p className="text-xs text-[#8e8e93] dark:text-[#98989d] md:text-[#787774] px-1 md:px-0">
-              사용일지(원장) 입력 즉시 자동 계산되는 통장별 입금·출금·잔액 집계표입니다.
-            </p>
+        {tab === 'annual' ? (
+          <div className="space-y-3">
+            {/* 연간 표 보기 모드 & 엑셀 내보내기 */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex bg-[#f1f1ef] dark:bg-[#2a2a2a] p-0.5 rounded-lg text-xs font-medium">
+                {(
+                  [
+                    ['balance', '월말 잔액'],
+                    ['in', '월별 입금'],
+                    ['out', '월별 출금'],
+                    ['detail', '월별 입·출·잔액'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setAnnualMode(key)}
+                    className={`px-3 py-1.5 rounded-md cursor-pointer transition whitespace-nowrap ${
+                      annualMode === key
+                        ? 'bg-white dark:bg-[#404040] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                        : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
 
-            <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-[1.35fr_1fr] lg:items-start lg:gap-5">
-            {/* B19~Q32 집계 테이블 (천만 원 이상 금액도 겹치지 않도록 열 비율 및 간격 최적화) */}
+              <div className="flex items-center gap-3">
+                <span className="text-[11px] text-[#787774] dark:text-[#9b9a97]">
+                  월 칸을 클릭하면 해당 월 집계표로 이동합니다.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleExportAnnualCsv}
+                  className="px-3 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#252525] hover:bg-[#efefec] dark:hover:bg-[#303030] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>엑셀(CSV) 내보내기</span>
+                </button>
+              </div>
+            </div>
+
+            {annualMode !== 'detail' ? (
+              <div className="rounded-lg bg-white dark:bg-[#202020] border border-[#e8e8e5] dark:border-[#2f2f2f] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[11px] border-collapse tabular-nums">
+                    <thead className="bg-[#f7f7f5] dark:bg-[#262626] border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[#787774] dark:text-[#9b9a97] font-semibold">
+                      <tr>
+                        <th className="sticky left-0 z-10 bg-[#f7f7f5] dark:bg-[#262626] py-2.5 px-3 text-left whitespace-nowrap min-w-[128px] border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                          통장
+                        </th>
+                        {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                          <th key={m} className="py-2.5 px-2.5 text-right whitespace-nowrap min-w-[82px]">
+                            <button
+                              type="button"
+                              onClick={() => handleJumpToMonth(m)}
+                              className="hover:text-[#37352f] dark:hover:text-white hover:underline cursor-pointer"
+                            >
+                              {m}월
+                            </button>
+                          </th>
+                        ))}
+                        <th className="sticky right-0 z-10 bg-[#f1f1ef] dark:bg-[#2c2f36] py-2.5 px-3 text-right whitespace-nowrap min-w-[100px] border-l border-[#e8e8e5] dark:border-[#2f2f2f] text-[#37352f] dark:text-white">
+                          {annualMode === 'balance' ? '연말 잔액' : '연간 합계'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#efefec] dark:divide-[#2c2c2e]">
+                      {annualMatrix.rows.map((row) => {
+                        const rightVal =
+                          annualMode === 'balance'
+                            ? row.yearEndBalance
+                            : annualMode === 'in'
+                              ? row.annualInSum
+                              : row.annualOutSum;
+                        return (
+                          <tr
+                            key={row.account.code}
+                            className="hover:bg-[#f7f7f5] dark:hover:bg-[#262626]/70 transition"
+                          >
+                            <td className="sticky left-0 z-10 bg-white dark:bg-[#202020] py-2.5 px-3 font-semibold text-[#37352f] dark:text-[#f2f2f7] whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                              <span className="font-mono text-[#787774] dark:text-[#9b9a97] mr-1.5">
+                                {row.account.code}
+                              </span>
+                              {row.account.name}
+                            </td>
+                            {row.months.map((cell) => {
+                              const value =
+                                annualMode === 'balance'
+                                  ? cell.endingBalance
+                                  : annualMode === 'in'
+                                    ? cell.inSum
+                                    : cell.outSum;
+                              const colorClass =
+                                value === 0
+                                  ? 'text-[#b4b4b0] dark:text-[#5d6068]'
+                                  : annualMode === 'in'
+                                    ? 'text-[#1c7ed6] dark:text-[#74c0fc] font-medium'
+                                    : annualMode === 'out'
+                                      ? 'text-[#c92a2a] dark:text-[#ff8787] font-medium'
+                                      : 'text-[#37352f] dark:text-[#e6e6e4]';
+                              return (
+                                <td
+                                  key={cell.month}
+                                  className="py-2.5 px-2.5 text-right whitespace-nowrap"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleJumpToMonth(cell.month)}
+                                    className={`cursor-pointer hover:underline ${colorClass}`}
+                                  >
+                                    {value === 0 ? '-' : formatNumber(value)}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                            <td className="sticky right-0 z-10 bg-[#fbfbfa] dark:bg-[#262930] py-2.5 px-3 text-right font-bold whitespace-nowrap border-l border-[#e8e8e5] dark:border-[#2f2f2f] text-[#37352f] dark:text-white">
+                              {formatNumber(rightVal)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-[#f7f7f5] dark:bg-[#262626] border-t border-[#e8e8e5] dark:border-[#2f2f2f] font-bold">
+                      <tr>
+                        <td className="sticky left-0 z-10 bg-[#f7f7f5] dark:bg-[#262626] py-3 px-3 whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                          합계
+                        </td>
+                        {annualMatrix.monthTotals.map((tot) => {
+                          const val =
+                            annualMode === 'balance'
+                              ? tot.endingBalance
+                              : annualMode === 'in'
+                                ? tot.inSum
+                                : tot.outSum;
+                          return (
+                            <td
+                              key={tot.month}
+                              className={`py-3 px-2.5 text-right whitespace-nowrap ${
+                                annualMode === 'in'
+                                  ? 'text-[#1c7ed6] dark:text-[#74c0fc]'
+                                  : annualMode === 'out'
+                                    ? 'text-[#c92a2a] dark:text-[#ff8787]'
+                                    : 'text-[#37352f] dark:text-white'
+                              }`}
+                            >
+                              {val === 0 ? '-' : formatNumber(val)}
+                            </td>
+                          );
+                        })}
+                        <td className="sticky right-0 z-10 bg-[#f1f1ef] dark:bg-[#2c2f36] py-3 px-3 text-right whitespace-nowrap border-l border-[#e8e8e5] dark:border-[#2f2f2f] text-[#37352f] dark:text-white">
+                          {formatNumber(
+                            annualMode === 'balance'
+                              ? annualMatrix.grandYearEndBalance
+                              : annualMode === 'in'
+                                ? annualMatrix.grandInSum
+                                : annualMatrix.grandOutSum,
+                          )}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg bg-white dark:bg-[#202020] border border-[#e8e8e5] dark:border-[#2f2f2f] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[11px] border-collapse tabular-nums">
+                    <thead className="bg-[#f7f7f5] dark:bg-[#262626] border-b border-[#e8e8e5] dark:border-[#2f2f2f] text-[#787774] dark:text-[#9b9a97] font-semibold">
+                      <tr>
+                        <th
+                          rowSpan={2}
+                          className="sticky left-0 z-10 bg-[#f7f7f5] dark:bg-[#262626] py-2 px-3 text-left whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f]"
+                        >
+                          월
+                        </th>
+                        {annualMatrix.rows.map((r) => (
+                          <th
+                            key={r.account.code}
+                            colSpan={3}
+                            className="py-1.5 px-2 text-center whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f] text-[#37352f] dark:text-[#e6e6e4]"
+                          >
+                            {r.account.code} · {r.account.name}
+                          </th>
+                        ))}
+                        <th
+                          colSpan={3}
+                          className="py-1.5 px-2 text-center whitespace-nowrap text-[#37352f] dark:text-white"
+                        >
+                          전체 합계
+                        </th>
+                      </tr>
+                      <tr className="border-t border-[#e8e8e5] dark:border-[#2f2f2f] text-[10px]">
+                        {annualMatrix.rows.map((r) => (
+                          <Fragment key={`${r.account.code}-hdr`}>
+                            <th className="py-1.5 px-2 text-right font-medium text-[#1c7ed6] dark:text-[#74c0fc]">
+                              입금
+                            </th>
+                            <th className="py-1.5 px-2 text-right font-medium text-[#c92a2a] dark:text-[#ff8787]">
+                              출금
+                            </th>
+                            <th className="py-1.5 px-2 text-right font-semibold border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                              잔액
+                            </th>
+                          </Fragment>
+                        ))}
+                        <th className="py-1.5 px-2 text-right font-medium text-[#1c7ed6] dark:text-[#74c0fc]">
+                          입금
+                        </th>
+                        <th className="py-1.5 px-2 text-right font-medium text-[#c92a2a] dark:text-[#ff8787]">
+                          출금
+                        </th>
+                        <th className="py-1.5 px-2 text-right font-semibold">잔액</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#efefec] dark:divide-[#2c2c2e]">
+                      {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => {
+                        const tot = annualMatrix.monthTotals[m - 1];
+                        return (
+                          <tr
+                            key={m}
+                            onClick={() => handleJumpToMonth(m)}
+                            className="hover:bg-[#f7f7f5] dark:hover:bg-[#262626]/70 cursor-pointer transition"
+                          >
+                            <td className="sticky left-0 z-10 bg-white dark:bg-[#202020] py-2 px-3 font-semibold whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                              {m}월
+                            </td>
+                            {annualMatrix.rows.map((r) => {
+                              const c = r.months[m - 1];
+                              return (
+                                <Fragment key={`${r.account.code}-${m}`}>
+                                  <td className="py-2 px-2 text-right whitespace-nowrap text-[#1c7ed6] dark:text-[#74c0fc]">
+                                    {c.inSum === 0 ? '-' : formatNumber(c.inSum)}
+                                  </td>
+                                  <td className="py-2 px-2 text-right whitespace-nowrap text-[#c92a2a] dark:text-[#ff8787]">
+                                    {c.outSum === 0 ? '-' : formatNumber(c.outSum)}
+                                  </td>
+                                  <td className="py-2 px-2 text-right whitespace-nowrap font-semibold border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                                    {c.endingBalance === 0 ? '-' : formatNumber(c.endingBalance)}
+                                  </td>
+                                </Fragment>
+                              );
+                            })}
+                            <td className="py-2 px-2 text-right whitespace-nowrap font-semibold text-[#1c7ed6] dark:text-[#74c0fc]">
+                              {tot.inSum === 0 ? '-' : formatNumber(tot.inSum)}
+                            </td>
+                            <td className="py-2 px-2 text-right whitespace-nowrap font-semibold text-[#c92a2a] dark:text-[#ff8787]">
+                              {tot.outSum === 0 ? '-' : formatNumber(tot.outSum)}
+                            </td>
+                            <td className="py-2 px-2 text-right whitespace-nowrap font-bold">
+                              {formatNumber(tot.endingBalance)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-[#f7f7f5] dark:bg-[#262626] border-t border-[#e8e8e5] dark:border-[#2f2f2f] font-bold">
+                      <tr>
+                        <td className="sticky left-0 z-10 bg-[#f7f7f5] dark:bg-[#262626] py-2.5 px-3 whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                          합계
+                        </td>
+                        {annualMatrix.rows.map((r) => (
+                          <Fragment key={`${r.account.code}-sum`}>
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap text-[#1c7ed6] dark:text-[#74c0fc]">
+                              {formatNumber(r.annualInSum)}
+                            </td>
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap text-[#c92a2a] dark:text-[#ff8787]">
+                              {formatNumber(r.annualOutSum)}
+                            </td>
+                            <td className="py-2.5 px-2 text-right whitespace-nowrap border-r border-[#e8e8e5] dark:border-[#2f2f2f]">
+                              {formatNumber(r.yearEndBalance)}
+                            </td>
+                          </Fragment>
+                        ))}
+                        <td className="py-2.5 px-2 text-right whitespace-nowrap text-[#1c7ed6] dark:text-[#74c0fc]">
+                          {formatNumber(annualMatrix.grandInSum)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right whitespace-nowrap text-[#c92a2a] dark:text-[#ff8787]">
+                          {formatNumber(annualMatrix.grandOutSum)}
+                        </td>
+                        <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                          {formatNumber(annualMatrix.grandYearEndBalance)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : tab === 'agg' ? (
+          <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-[1.35fr_1fr] lg:items-start lg:gap-5">
+            {/* 집계 테이블 */}
             <div className="rounded-2xl md:rounded-lg bg-white dark:bg-[#1c1c1e] md:dark:bg-[#202020] border border-[#e5e5ea] md:border-[#e8e8e5] dark:border-[#2c2c2e] md:dark:border-[#2f2f2f] overflow-hidden shadow-2xs md:shadow-none text-[11px] sm:text-xs">
               <div className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 md:px-4 py-2.5 bg-[#f9f9fb] md:bg-[#f7f7f5] dark:bg-[#2c2c2e]/70 md:dark:bg-[#262626] border-b border-[#e5e5ea] md:border-[#e8e8e5] dark:border-[#2c2c2e] md:dark:border-[#2f2f2f] font-semibold text-[#8e8e93] md:text-[#787774] dark:text-[#98989d]">
                 <span>통장</span>
@@ -252,135 +658,116 @@ export function StatsPage({
                 })}
               </div>
             </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="rounded-2xl md:rounded-lg bg-white dark:bg-[#1c1c1e] md:dark:bg-[#202020] border border-[#e5e5ea] md:border-[#e8e8e5] dark:border-[#2c2c2e] md:dark:border-[#2f2f2f] px-4 py-3 flex items-center gap-2 text-xs text-[#636366] dark:text-[#98989d] shadow-2xs md:shadow-none">
-              <Lock className="w-4 h-4 text-[#8e8e93] shrink-0" />
-              <span>
-                PC [월정산] 화면에서 관리하는 공동통장 입금 전 정산표를 읽기 전용으로 조회합니다.
-              </span>
-            </div>
-
-            {!matchedPlan ? (
-              <div className="rounded-2xl md:rounded-lg bg-white dark:bg-[#1c1c1e] md:dark:bg-[#202020] border border-[#e5e5ea] md:border-[#e8e8e5] dark:border-[#2c2c2e] md:dark:border-[#2f2f2f] py-12 px-4 text-center text-xs text-[#8e8e93] dark:text-[#98989d]">
-                {year}년 {month}월에 등록된 PC 월 정산 데이터가 없습니다.
-              </div>
-            ) : (
-              (() => {
-                const totals = calculatePcPlanTotals(matchedPlan);
-                return (
-                  <div className="space-y-3 md:space-y-4">
-                    <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
-                    {(
-                      [
-                        ['상민 월 정산', matchedPlan.sangmin, totals.sangminRemaining],
-                        ['은지 월 정산', matchedPlan.eunji, totals.eunjiRemaining],
-                      ] as const
-                    ).map(([title, items, remaining]) => {
-                      const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
-                      const groups = hasGroups ? groupMobilePlanItems(items) : [];
-                      return (
-                        <div
-                          key={title}
-                          className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs"
-                        >
-                          <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
-                            <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
-                            <span className="text-[#8e8e93] dark:text-[#98989d] font-normal">
-                              PC 관리 · 읽기 전용
-                            </span>
-                          </div>
-                          {hasGroups ? (
-                            <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
-                              {groups.map((grp) => (
-                                <div key={grp.groupCode}>
-                                  <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
-                                    <span>{grp.groupName}</span>
-                                    <span
-                                      className={`tabular-nums ${
-                                        grp.subtotal >= 0
-                                          ? 'text-[#007aff] dark:text-[#409cff]'
-                                          : 'text-[#636366] dark:text-[#aeaeb2]'
-                                      }`}
-                                    >
-                                      {formatNumber(grp.subtotal)}
-                                    </span>
-                                  </div>
-                                  <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
-                                    {grp.items.map((item, idx) => (
-                                      <div
-                                        key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
-                                        className="px-4 py-2 flex justify-between items-center"
-                                      >
-                                        <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
-                                          {item.label}
-                                        </span>
-                                        <span
-                                          className={`tabular-nums font-medium ${
-                                            item.amount >= 0
-                                              ? 'text-[#007aff] dark:text-[#409cff]'
-                                              : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                          }`}
-                                        >
-                                          {formatNumber(item.amount)}
-                                        </span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
-                              {items.map((item) => (
-                                <div
-                                  key={item.label}
-                                  className="px-4 py-2.5 flex justify-between items-center"
-                                >
-                                  <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                                    {item.label}
-                                  </span>
+          </div>
+        ) : !hasPlanData || !matchedPlan ? null : (
+          (() => {
+            const totals = calculatePcPlanTotals(matchedPlan);
+            return (
+              <div className="space-y-3 md:space-y-4">
+                <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
+                  {(
+                    [
+                      ['상민 월 정산', matchedPlan.sangmin, totals.sangminRemaining],
+                      ['은지 월 정산', matchedPlan.eunji, totals.eunjiRemaining],
+                    ] as const
+                  ).map(([title, items, remaining]) => {
+                    const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
+                    const groups = hasGroups ? groupMobilePlanItems(items) : [];
+                    return (
+                      <div
+                        key={title}
+                        className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs"
+                      >
+                        <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
+                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
+                        </div>
+                        {hasGroups ? (
+                          <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+                            {groups.map((grp) => (
+                              <div key={grp.groupCode}>
+                                <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
+                                  <span>{grp.groupName}</span>
                                   <span
-                                    className={`tabular-nums font-medium ${
-                                      item.amount >= 0
+                                    className={`tabular-nums ${
+                                      grp.subtotal >= 0
                                         ? 'text-[#007aff] dark:text-[#409cff]'
-                                        : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                        : 'text-[#636366] dark:text-[#aeaeb2]'
                                     }`}
                                   >
-                                    {formatNumber(item.amount)}
+                                    {formatNumber(grp.subtotal)}
                                   </span>
                                 </div>
-                              ))}
-                            </div>
-                          )}
-                          <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold">
-                            <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                              공동통장 보낼 돈
-                            </span>
-                            <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
-                              {formatKrw(remaining)}
-                            </span>
+                                <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
+                                  {grp.items.map((item, idx) => (
+                                    <div
+                                      key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
+                                      className="px-4 py-2 flex justify-between items-center"
+                                    >
+                                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
+                                        {item.label}
+                                      </span>
+                                      <span
+                                        className={`tabular-nums font-medium ${
+                                          item.amount >= 0
+                                            ? 'text-[#007aff] dark:text-[#409cff]'
+                                            : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                        }`}
+                                      >
+                                        {formatNumber(item.amount)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
                           </div>
+                        ) : (
+                          <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
+                            {items.map((item) => (
+                              <div
+                                key={item.label}
+                                className="px-4 py-2.5 flex justify-between items-center"
+                              >
+                                <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                                  {item.label}
+                                </span>
+                                <span
+                                  className={`tabular-nums font-medium ${
+                                    item.amount >= 0
+                                      ? 'text-[#007aff] dark:text-[#409cff]'
+                                      : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                  }`}
+                                >
+                                  {formatNumber(item.amount)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold">
+                          <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                            공동통장 보낼 돈
+                          </span>
+                          <span className="tabular-nums text-[#007aff] dark:text-[#409cff]">
+                            {formatKrw(remaining)}
+                          </span>
                         </div>
-                      );
-                    })}
-                    </div>
+                      </div>
+                    );
+                  })}
+                </div>
 
-                    <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none">
-                      <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
-                        부부 합계 공동 입금 예정
-                      </span>
-                      <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white">
-                        {formatKrw(totals.combinedRemaining)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })()
-            )}
-          </>
+                <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none">
+                  <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
+                    부부 합계 공동 입금 예정
+                  </span>
+                  <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white">
+                    {formatKrw(totals.combinedRemaining)}
+                  </span>
+                </div>
+              </div>
+            );
+          })()
         )}
       </div>
     </div>
