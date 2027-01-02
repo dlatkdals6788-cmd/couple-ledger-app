@@ -57,6 +57,7 @@ interface SettingsPageProps {
   onExportCsv: () => void;
   onImportCsv: (file: File) => Promise<void>;
   onResetToSeed: () => Promise<void>;
+  onMobileOverlayChange?: (closeFn: (() => void) | null) => void;
 }
 
 /**
@@ -86,12 +87,22 @@ export function SettingsPage({
   onExportCsv,
   onImportCsv,
   onResetToSeed,
+  onMobileOverlayChange,
 }: SettingsPageProps) {
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [masterViewOpen, setMasterViewOpen] = useState(false);
+
+  useEffect(() => {
+    if (!onMobileOverlayChange) return;
+    if (masterViewOpen) {
+      onMobileOverlayChange(() => setMasterViewOpen(false));
+      return () => onMobileOverlayChange(null);
+    }
+    onMobileOverlayChange(null);
+  }, [masterViewOpen, onMobileOverlayChange]);
 
   const [sbUrl, setSbUrl] = useState(supabaseConfig.projectUrl);
   const [sbKey, setSbKey] = useState(supabaseConfig.anonKey);
