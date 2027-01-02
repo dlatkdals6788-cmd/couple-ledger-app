@@ -259,83 +259,14 @@ export default function App() {
   }, []);
 
   const handleMobileOverlayChange = useCallback((closeFn: (() => void) | null) => {
-    if (closeFn) {
-      mobileOverlayBackRef.current = closeFn;
-      if (
-        !isDesktopRef.current &&
-        typeof window !== 'undefined' &&
-        window.history?.replaceState &&
-        window.history?.pushState
-      ) {
-        const parentState = buildNavHistoryState(
-          activeTabRef.current,
-          selectedAssetCodeRef.current,
-          null,
-        );
-        const childState = buildNavHistoryState(
-          activeTabRef.current,
-          selectedAssetCodeRef.current,
-          'masterView',
-        );
-        window.history.replaceState(parentState, '', window.location.href);
-        window.history.pushState(childState, '', window.location.href);
-      }
-      return;
-    }
-
-    if (mobileOverlayBackRef.current) {
-      mobileOverlayBackRef.current = null;
-      if (
-        !isDesktopRef.current &&
-        typeof window !== 'undefined' &&
-        window.history?.replaceState
-      ) {
-        window.history.replaceState(
-          buildNavHistoryState(activeTabRef.current, selectedAssetCodeRef.current, null),
-          '',
-          window.location.href,
-        );
-      }
-    }
+    mobileOverlayBackRef.current = closeFn;
   }, []);
 
   const handleSelectAssetAccount = useCallback(
     (nextCode: AccountCode | null) => {
-      const prevCode = selectedAssetCodeRef.current;
       selectedAssetCodeRef.current = nextCode;
       setSelectedAssetCode(nextCode);
       scrollToTop();
-
-      if (isDesktopRef.current || typeof window === 'undefined' || !window.history?.replaceState) {
-        return;
-      }
-
-      if (prevCode === null && nextCode !== null && window.history?.pushState) {
-        // 모바일 상위(자산) → 하위(통장 상세) 진입 시에만 뒤로가기 이력 생성
-        window.history.replaceState(
-          buildNavHistoryState('assets', null, null),
-          '',
-          window.location.href,
-        );
-        window.history.pushState(
-          buildNavHistoryState('assets', nextCode, 'assetDetail'),
-          '',
-          window.location.href,
-        );
-      } else if (nextCode !== null) {
-        window.history.replaceState(
-          buildNavHistoryState('assets', nextCode, 'assetDetail'),
-          '',
-          window.location.href,
-        );
-      } else {
-        // '< 자산' 버튼으로 복귀 시 앞으로가기 이력을 남기지 않도록 현재 칸만 교체
-        window.history.replaceState(
-          buildNavHistoryState('assets', null, null),
-          '',
-          window.location.href,
-        );
-      }
     },
     [scrollToTop],
   );
@@ -352,16 +283,13 @@ export default function App() {
       setSelectedAssetCode(targetAsset);
       scrollToTop();
 
-      if (typeof window === 'undefined' || !window.history?.replaceState) return;
-      const nextState = buildNavHistoryState(nextTab, targetAsset, null);
-
-      if (!isDesktopRef.current) {
-        // 모바일: 하단 탭 전환은 히스토리에 쌓지 않음 (이전 탭 뒤로가기 / 앞으로가기 방지)
-        window.history.replaceState(nextState, '', window.location.href);
+      // 모바일에서는 브라우저 히스토리에 탭/하위 화면을 쌓지 않음 (iOS 흰 화면 먹통 및 탭 간 뒤로/앞으로가기 방지)
+      if (!isDesktopRef.current || typeof window === 'undefined' || !window.history?.pushState) {
         return;
       }
 
-      if (pushHistory && window.history?.pushState) {
+      if (pushHistory) {
+        const nextState = buildNavHistoryState(nextTab, targetAsset, null);
         const curState = window.history.state as Partial<BubuNavHistoryState> | null;
         if (
           curState?.__bubuNav &&
@@ -376,11 +304,10 @@ export default function App() {
     [scrollToTop],
   );
 
-  // 브라우저/모바일 뒤로가기 제어
-  // - PC: 빈 화면 이탈 방지 + 이전 작업 탭 복귀
-  // - 모바일: 앞으로가기 제거 + 상위→하위 진입(자산→통장 상세, 설정→기준정보 조회)에서만 상위로 복귀
+  // PC 전용 브라우저 뒤로가기 제어 (빈 화면 이탈 방지 + 이전 작업 탭 복귀)
+  // 모바일(iOS Safari/PWA)에서는 popstate 중 pushState 호출이 흰 화면 먹통을 유발하므로 건드리지 않음
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    if (!isDesktop || typeof window === 'undefined' || !window.history?.replaceState) return;
     const initState = window.history.state as Partial<BubuNavHistoryState> | null;
     if (!initState?.__bubuNav) {
       const baseState = buildNavHistoryState('ledger', null, null);
@@ -389,49 +316,7 @@ export default function App() {
     }
 
     const handlePopState = (event: PopStateEvent) => {
-      if (!isDesktopRef.current) {
-        const action = resolveMobilePopAction({
-          activeTab: activeTabRef.current,
-          selectedAssetCode: selectedAssetCodeRef.current,
-          modalOpen: modalOpenRef.current,
-          hasOverlayBack: mobileOverlayBackRef.current !== null,
-        });
-
-        if (action === 'closeOverlay') {
-          const closeOverlay = mobileOverlayBackRef.current;
-          mobileOverlayBackRef.current = null;
-          closeOverlay?.();
-          window.history.pushState(
-            buildNavHistoryState(activeTabRef.current, selectedAssetCodeRef.current, null),
-            '',
-            window.location.href,
-          );
-          return;
-        }
-
-        if (action === 'closeAssetDetail') {
-          selectedAssetCodeRef.current = null;
-          setSelectedAssetCode(null);
-          setDaySheetOpen(false);
-          scrollToTop();
-          // pushState로 앞으로가기 스택을 즉시 비워 오른쪽→왼쪽 앞으로가기 차단
-          window.history.pushState(
-            buildNavHistoryState('assets', null, null),
-            '',
-            window.location.href,
-          );
-          return;
-        }
-
-        // 최상위 탭 또는 입력 모달: 현재 화면 유지 + 앞으로가기 스택 제거
-        window.history.pushState(
-          buildNavHistoryState(activeTabRef.current, selectedAssetCodeRef.current, null),
-          '',
-          window.location.href,
-        );
-        return;
-      }
-
+      if (!isDesktopRef.current) return;
       const st = event.state as Partial<BubuNavHistoryState> | null;
       if (st?.__bubuNav && st.tab) {
         setModalOpen(false);
@@ -456,7 +341,63 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [scrollToTop]);
+  }, [isDesktop, scrollToTop]);
+
+  // 모바일 전용 안전 스와이프 뒤로가기 (브라우저 히스토리 미사용)
+  // - 왼쪽 가장자리에서 오른쪽으로 쓸 때 상위→하위 진입 화면(자산→통장 상세, 설정→기준정보 조회)만 상위로 복귀
+  // - 최상위 탭 이동/앞으로가기/입력 모달 닫기는 수행하지 않음
+  useEffect(() => {
+    if (isDesktop || typeof window === 'undefined') return;
+    let startX: number | null = null;
+    let startY: number | null = null;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (!touch || touch.clientX > 36) {
+        startX = null;
+        startY = null;
+        return;
+      }
+      startX = touch.clientX;
+      startY = touch.clientY;
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (startX === null || startY === null) return;
+      const touch = e.changedTouches[0];
+      const dx = touch ? touch.clientX - startX : 0;
+      const dy = touch ? touch.clientY - startY : 0;
+      startX = null;
+      startY = null;
+
+      if (dx < 60 || dx <= Math.abs(dy) * 1.4) return;
+
+      const action = resolveMobilePopAction({
+        activeTab: activeTabRef.current,
+        selectedAssetCode: selectedAssetCodeRef.current,
+        modalOpen: modalOpenRef.current,
+        hasOverlayBack: mobileOverlayBackRef.current !== null,
+      });
+
+      if (action === 'closeOverlay') {
+        const closeOverlay = mobileOverlayBackRef.current;
+        mobileOverlayBackRef.current = null;
+        closeOverlay?.();
+      } else if (action === 'closeAssetDetail') {
+        selectedAssetCodeRef.current = null;
+        setSelectedAssetCode(null);
+        setDaySheetOpen(false);
+        scrollToTop();
+      }
+    };
+
+    window.addEventListener('touchstart', handleTouchStart, { passive: true });
+    window.addEventListener('touchend', handleTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, [isDesktop, scrollToTop]);
 
   useEffect(() => {
     scrollToTop();

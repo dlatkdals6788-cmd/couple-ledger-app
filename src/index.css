@@ -10,6 +10,13 @@
     -webkit-text-size-adjust: 100%;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
   }
+
+  @media (max-width: 767px) {
+    html,
+    body {
+      overscroll-behavior-x: none;
+    }
+  }
 }
 
 /* 테마 표면 튜닝: 일반 모드(깔끔한 오프화이트) · 다크 모드(덜 어두운 부드러운 슬레이트 차콜) */
