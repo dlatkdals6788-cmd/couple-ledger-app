@@ -1513,9 +1513,15 @@ export default function App() {
               repository={!demoPreviewMode ? supabaseRepository : null}
               year={year}
               month={month}
+              pcPlans={pcPlans}
+              planItemMasters={planItemMasters}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
+              onPrevYear={handlePrevYear}
+              onNextYear={handleNextYear}
               onGoCurrentMonth={handleGoToday}
+              onGoCurrentYear={handleGoToday}
+              onSelectMonth={(nextMonth) => setMonth(nextMonth)}
               onRefreshLedger={async () => {
                 await loadFromRepository(activeRepository, false, { silent: true });
               }}

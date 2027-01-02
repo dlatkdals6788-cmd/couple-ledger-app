@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, ChevronLeft, ChevronRight, Copy, RefreshCw, Save } from 'lucide-react';
+import { AnnualMonthlyPlanView } from '../components/AnnualMonthlyPlanView';
 import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import { PlanCalcModal } from '../components/PlanCalcModal';
+import { calculateAnnualPlanMatrix } from '../domain/annualPlan';
 import { buildDraftRowsForMonth, type DetailLite, type DraftPlanRow } from '../domain/planDraft';
 import { calculateOwnerSettlement, getPreviousYearMonth } from '../domain/planUtils';
 import type { SupabaseRepository } from '../repositories/SupabaseRepository';
+import type { PcMonthlySettlementPlan } from '../types/ledger';
 import {
   getActiveCodes,
   resolveCodeName,
   type CodeDetailItem,
   type FixedExpenseItem,
+  type PlanItemMaster,
 } from '../types/master';
 import { formatKrw, formatNumber } from '../utils/format';
 
@@ -17,12 +21,20 @@ interface MonthlyPlanPageProps {
   repository: SupabaseRepository | null;
   year: number;
   month: number;
+  pcPlans?: readonly PcMonthlySettlementPlan[];
+  planItemMasters?: readonly PlanItemMaster[];
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onPrevYear?: () => void;
+  onNextYear?: () => void;
   onGoCurrentMonth?: () => void;
+  onGoCurrentYear?: () => void;
+  onSelectMonth?: (nextMonth: number) => void;
   onRefreshLedger: () => Promise<void>;
   onNotify: (msg: string, kind?: 'ok' | 'err') => void;
 }
+
+type PlanPageMode = 'monthly' | 'annual';
 
 function parseDigits(raw: string): number {
   const digits = raw.replace(/[^0-9]/g, '');
@@ -31,19 +43,26 @@ function parseDigits(raw: string): number {
 
 /**
  * PC 전용 월정산 · 계산기 화면 (노션 미니멀 스타일)
- * - TB_PLAN_ITEM_MST 유효기간 기준으로 상민/은지 정산 항목 자동 구성
- * - 전월 전체 불러오기, 항목별 계산기/고정지출 계산기 팝업(TB_PLAN_CALC_DTL), 원클릭 DB 저장
+ * - 월별 입력: TB_PLAN_ITEM_MST 유효기간 기준으로 상민/은지 정산 항목 자동 구성 및 저장
+ * - 연간 보기: 1~12월 공동 입금 추이 및 항목별 전월 대비 변경 내역
  */
 export function MonthlyPlanPage({
   repository,
   year,
   month,
+  pcPlans = [],
+  planItemMasters = [],
   onPrevMonth,
   onNextMonth,
+  onPrevYear,
+  onNextYear,
   onGoCurrentMonth,
+  onGoCurrentYear,
+  onSelectMonth,
   onRefreshLedger,
   onNotify,
 }: MonthlyPlanPageProps) {
+  const [viewMode, setViewMode] = useState<PlanPageMode>('monthly');
   const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
   const [fixedMasters, setFixedMasters] = useState<FixedExpenseItem[]>([]);
   const [draftRows, setDraftRows] = useState<DraftPlanRow[]>([]);
@@ -56,6 +75,11 @@ export function MonthlyPlanPage({
   const [loadError, setLoadError] = useState('');
   const [modalRowKey, setModalRowKey] = useState<string | null>(null);
   const amountInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const annualMatrix = useMemo(
+    () => calculateAnnualPlanMatrix(pcPlans, year, planItemMasters),
+    [pcPlans, year, planItemMasters],
+  );
 
   const loadMonthData = useCallback(async () => {
     if (!repository) return;
@@ -125,17 +149,119 @@ export function MonthlyPlanPage({
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }, [fixedMasters, activeModalRow]);
 
-  if (!repository) {
+  const renderViewModeToggle = () => (
+    <div className="inline-flex items-center bg-[#efefec] dark:bg-[#2a2a2a] p-0.5 rounded-md text-xs font-medium shrink-0">
+      <button
+        type="button"
+        onClick={() => setViewMode('monthly')}
+        className={`px-3 py-1 rounded cursor-pointer transition whitespace-nowrap ${
+          viewMode === 'monthly'
+            ? 'bg-white dark:bg-[#3f444e] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+            : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+        }`}
+      >
+        월별 입력
+      </button>
+      <button
+        type="button"
+        onClick={() => setViewMode('annual')}
+        className={`px-3 py-1 rounded cursor-pointer transition whitespace-nowrap ${
+          viewMode === 'annual'
+            ? 'bg-white dark:bg-[#3f444e] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+            : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+        }`}
+      >
+        연간 보기 (1~12월)
+      </button>
+    </div>
+  );
+
+  if (!repository && viewMode === 'monthly') {
     return (
       <div className="min-h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4]">
-        <PcWorkspaceHeader title="월정산" />
+        <PcWorkspaceHeader
+          title="월정산"
+          left={renderViewModeToggle()}
+        />
         <div className="p-6 max-w-6xl w-full mx-auto">
           <div className="rounded-lg border border-[#e3e3e0] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] p-6 text-sm text-[#5a5854] dark:text-[#b8b8b5] leading-relaxed">
-            PC <strong>월정산 · 계산기</strong> 화면은{' '}
+            PC <strong>월정산 · 계산기</strong> 입력은{' '}
             <strong>Supabase DB 로그인 연결</strong> 후 사용할 수 있습니다.
             <br />
             왼쪽 메뉴의 <strong>설정</strong>에서 먼저 Supabase DB에 연결해 주세요.
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (viewMode === 'annual' || !repository) {
+    return (
+      <div className="min-h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4]">
+        <PcWorkspaceHeader
+          title="월정산"
+          left={
+            <div className="flex items-center gap-0.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
+              <button
+                type="button"
+                aria-label="이전 연도"
+                onClick={onPrevYear ?? onPrevMonth}
+                className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="w-20 text-center text-xs font-semibold tabular-nums whitespace-nowrap">
+                {year}년
+              </span>
+              <button
+                type="button"
+                aria-label="다음 연도"
+                onClick={onNextYear ?? onNextMonth}
+                className="w-7 h-7 rounded flex items-center justify-center hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              {(onGoCurrentYear ?? onGoCurrentMonth) && (
+                <button
+                  type="button"
+                  onClick={onGoCurrentYear ?? onGoCurrentMonth}
+                  className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
+                >
+                  올해
+                </button>
+              )}
+            </div>
+          }
+          right={
+            <>
+              <PcHeaderKpi label="연간 상민" value={formatNumber(annualMatrix.annualSangminRemaining)} />
+              <PcHeaderKpi label="연간 은지" value={formatNumber(annualMatrix.annualEunjiRemaining)} />
+              <PcHeaderKpi
+                label="연간 공동 입금"
+                value={formatKrw(annualMatrix.annualCombinedRemaining)}
+                tone="in"
+              />
+            </>
+          }
+        />
+
+        <div className="px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex items-center justify-between gap-2 shrink-0">
+          {renderViewModeToggle()}
+          <span className="text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
+            월 헤더를 클릭하면 해당 월 입력으로 이동합니다
+          </span>
+        </div>
+
+        <div className="p-4 md:p-6 max-w-6xl w-full mx-auto">
+          <AnnualMonthlyPlanView
+            year={year}
+            pcPlans={pcPlans}
+            planItemMasters={planItemMasters}
+            onSelectMonth={(m) => {
+              onSelectMonth?.(m);
+              setViewMode('monthly');
+            }}
+          />
         </div>
       </div>
     );
@@ -459,7 +585,9 @@ export function MonthlyPlanPage({
       />
 
       {/* 작업 버튼 서브 바 */}
-      <div className="px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex flex-wrap items-center justify-end gap-2 shrink-0">
+      <div className="px-6 py-2 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1d1d1d] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        {renderViewModeToggle()}
+        <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={loading || copyingPrev}
@@ -493,6 +621,7 @@ export function MonthlyPlanPage({
           <Save className="w-3.5 h-3.5" />
           {saving ? '저장 중...' : '저장'}
         </button>
+        </div>
       </div>
 
       <div className="p-4 md:p-6 max-w-6xl w-full mx-auto space-y-5">

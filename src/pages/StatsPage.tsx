@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { AnnualMonthlyPlanView } from '../components/AnnualMonthlyPlanView';
 import {
   AssetScopeToggle,
   CashFlowDashboard,
@@ -56,7 +57,7 @@ interface StatsPageProps {
 
 type StatsTab = 'flow' | 'agg' | 'annual' | 'plan';
 type AnnualViewMode = 'balance' | 'in' | 'out' | 'detail';
-type PlanSubMode = 'view' | 'edit';
+type PlanSubMode = 'view' | 'annual' | 'edit';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value);
@@ -293,7 +294,7 @@ export function StatsPage({
     setTab('agg');
   };
 
-  const isAnnual = tab === 'annual';
+  const isAnnual = tab === 'annual' || (tab === 'plan' && planSubMode === 'annual');
   const activeFlowMonth = annualCashFlow.months[month - 1];
 
   return (
@@ -979,31 +980,87 @@ export function StatsPage({
           </div>
         ) : (
           <div className="space-y-3 md:space-y-4">
-            {/* 모바일 전용: 월 정산 조회 | 입력 전환 */}
-            <div className="md:hidden grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
+            {/* PC 전용: 월별 | 연간 (1~12월) 전환 */}
+            <div className="hidden md:flex items-center justify-between gap-2">
+              <div className="inline-flex items-center bg-[#efefec] dark:bg-[#2a2a2a] p-0.5 rounded-md text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setPlanSubMode('view')}
+                  className={`px-3 py-1 rounded cursor-pointer transition whitespace-nowrap ${
+                    planSubMode !== 'annual'
+                      ? 'bg-white dark:bg-[#3f444e] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                      : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                  }`}
+                >
+                  월별 보기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlanSubMode('annual')}
+                  className={`px-3 py-1 rounded cursor-pointer transition whitespace-nowrap ${
+                    planSubMode === 'annual'
+                      ? 'bg-white dark:bg-[#3f444e] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                      : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                  }`}
+                >
+                  연간 보기 (1~12월)
+                </button>
+              </div>
+              {planSubMode === 'annual' && (
+                <span className="text-[11px] text-[#787774] dark:text-[#9b9a97]">
+                  월 헤더를 클릭하면 해당 월 상세로 이동합니다
+                </span>
+              )}
+            </div>
+
+            {/* 모바일 전용: 월별 조회 | 연간 추이 | 입력 전환 */}
+            <div className="md:hidden grid grid-cols-3 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setPlanSubMode('view')}
-                className={`py-1.5 rounded-[10px] cursor-pointer transition ${
+                className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
                   planSubMode === 'view'
                     ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
                     : 'text-[#636366] dark:text-[#98989d]'
                 }`}
               >
-                조회
+                월별 조회
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlanSubMode('annual')}
+                className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
+                  planSubMode === 'annual'
+                    ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                    : 'text-[#636366] dark:text-[#98989d]'
+                }`}
+              >
+                연간 추이
               </button>
               <button
                 type="button"
                 onClick={() => setPlanSubMode('edit')}
-                className={`py-1.5 rounded-[10px] cursor-pointer transition ${
+                className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
                   planSubMode === 'edit'
                     ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
                     : 'text-[#636366] dark:text-[#98989d]'
                 }`}
               >
-                입력 (상민 · 은지)
+                입력
               </button>
             </div>
+
+            {planSubMode === 'annual' && (
+              <AnnualMonthlyPlanView
+                year={year}
+                pcPlans={pcPlans}
+                planItemMasters={planItemMasters}
+                onSelectMonth={(m) => {
+                  onSelectMonth?.(m);
+                  setPlanSubMode('view');
+                }}
+              />
+            )}
 
             {planSubMode === 'edit' && (
               <div className="md:hidden">
@@ -1018,7 +1075,15 @@ export function StatsPage({
               </div>
             )}
 
-            <div className={`space-y-3 md:space-y-4 ${planSubMode === 'edit' ? 'hidden md:block' : ''}`}>
+            <div
+              className={`space-y-3 md:space-y-4 ${
+                planSubMode === 'annual'
+                  ? 'hidden'
+                  : planSubMode === 'edit'
+                    ? 'hidden md:block'
+                    : ''
+              }`}
+            >
               <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
                 {(
                   [
