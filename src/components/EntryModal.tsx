@@ -13,10 +13,17 @@ import type {
 import {
   formatPcAmountInput,
   formatYyyyMmDd,
-  parseYyyyMmDd,
-  sanitizeDateDigits,
+  sanitizeDateInput,
+  shouldShowDateError,
+  validateDateInput,
 } from '../utils/dateInput';
-import { formatInputDateLabel, formatKrw, formatNumber, pad2 } from '../utils/format';
+import {
+  formatInputDateLabel,
+  formatKrw,
+  formatNumber,
+  getDayOfWeekShort,
+  pad2,
+} from '../utils/format';
 import { focusAfterEnter } from '../utils/formKeyboard';
 import { AccountSelect } from './AccountSelect';
 
@@ -101,6 +108,7 @@ export function EntryModal({
   const [desc, setDesc] = useState('');
   const [memo, setMemo] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [dateTouched, setDateTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [duplicateConfirm, setDuplicateConfirm] = useState<{
     draft: EntryDraft;
@@ -108,6 +116,8 @@ export function EntryModal({
   } | null>(null);
 
   const dateInputRef = useRef<HTMLInputElement>(null);
+  const dateSelectAllOnMouseUpRef = useRef(false);
+  const datePointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
   const singleAccountRef = useRef<HTMLButtonElement>(null);
   const fromAccountRef = useRef<HTMLButtonElement>(null);
@@ -121,6 +131,7 @@ export function EntryModal({
   useEffect(() => {
     if (!open) return;
     setErrorMsg('');
+    setDateTouched(false);
     setSubmitting(false);
     setActivePicker('none');
     setDuplicateConfirm(null);
@@ -195,13 +206,16 @@ export function EntryModal({
     codeMaster,
   ]);
 
-  // PC 신규 등록 시 금액 입력칸에 포커스 (날짜는 이미 기본 선택됨)
+  // 신규 등록 시: PC는 금액 입력칸 포커스, 모바일은 금액 입력 상태(하단 숫자패드 자동 표시)
   useEffect(() => {
-    if (!open || !isDesktop || editingEntry) return;
-    const timer = window.setTimeout(() => {
-      amountInputRef.current?.focus();
-    }, 30);
-    return () => window.clearTimeout(timer);
+    if (!open || editingEntry) return;
+    if (isDesktop) {
+      const timer = window.setTimeout(() => {
+        amountInputRef.current?.focus();
+      }, 30);
+      return () => window.clearTimeout(timer);
+    }
+    setActivePicker('amount');
   }, [open, isDesktop, editingEntry]);
 
   // PC 모달 ESC 닫기 + Ctrl+Enter 즉시 저장 + 중복확인 Y/N 단축키
@@ -261,20 +275,21 @@ export function EntryModal({
     setPickerYear(nextYear);
     setPickerMonth(nextMonth);
     setDateText(formatYyyyMmDd(nextYear, nextMonth, nextDay));
+    setDateTouched(false);
     setErrorMsg('');
   };
 
   const handleDateTextChange = (raw: string) => {
-    const digits = sanitizeDateDigits(raw);
-    setDateText(digits);
+    const cleaned = sanitizeDateInput(raw);
+    setDateText(cleaned);
     setErrorMsg('');
-    const parsed = parseYyyyMmDd(digits);
-    if (parsed) {
-      setYear(parsed.year);
-      setMonth(parsed.month);
-      setDay(parsed.day);
-      setPickerYear(parsed.year);
-      setPickerMonth(parsed.month);
+    const result = validateDateInput(cleaned);
+    if (result.valid) {
+      setYear(result.year);
+      setMonth(result.month);
+      setDay(result.day);
+      setPickerYear(result.year);
+      setPickerMonth(result.month);
     }
   };
 
@@ -343,15 +358,16 @@ export function EntryModal({
     let targetDay = day;
 
     if (isDesktop) {
-      const parsed = parseYyyyMmDd(dateText);
-      if (!parsed) {
-        setErrorMsg('날짜를 8자리 숫자(예: 20270101)로 정확히 입력해 주세요.');
+      const result = validateDateInput(dateText);
+      if (!result.valid) {
+        setDateTouched(true);
+        setErrorMsg(result.message);
         dateInputRef.current?.focus();
         return;
       }
-      targetYear = parsed.year;
-      targetMonth = parsed.month;
-      targetDay = parsed.day;
+      targetYear = result.year;
+      targetMonth = result.month;
+      targetDay = result.day;
     }
 
     if (evaluatedAmount <= 0) {
@@ -439,7 +455,9 @@ export function EntryModal({
 
   const firstDow = new Date(pickerYear, pickerMonth - 1, 1).getDay();
   const daysInPickerMonth = new Date(pickerYear, pickerMonth, 0).getDate();
-  const parsedDateText = parseYyyyMmDd(dateText);
+  const dateValidation = validateDateInput(dateText);
+  const parsedDate = dateValidation.valid ? dateValidation : null;
+  const showDateError = shouldShowDateError(dateText, dateTouched);
   const trailingCells = 42 - (firstDow + daysInPickerMonth);
   const accountNameMap = new Map(codeMaster.map((c) => [c.code, c.name]));
 
@@ -579,28 +597,67 @@ export function EntryModal({
                 inputMode="numeric"
                 maxLength={10}
                 value={dateText}
-                placeholder="예: 20270101"
+                placeholder="예: 20270101 / 2027-01-01"
+                aria-invalid={showDateError}
                 onChange={(e) => handleDateTextChange(e.target.value)}
-                onKeyDown={(e) => focusOnEnter(e, () => focusAfterEnter(amountInputRef.current))}
-                className={`w-full px-3 py-2 rounded-lg border font-mono text-sm font-semibold tabular-nums tracking-wider bg-white dark:bg-[#2a2a2a] outline-none transition ${
-                  dateText.length === 8 && !parsedDateText
+                onMouseDown={(e) => {
+                  datePointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+                  if (document.activeElement !== e.currentTarget) {
+                    dateSelectAllOnMouseUpRef.current = true;
+                  }
+                }}
+                onFocus={(e) => e.currentTarget.select()}
+                onMouseUp={(e) => {
+                  const down = datePointerDownPosRef.current;
+                  const isClick =
+                    !down ||
+                    (Math.abs(e.clientX - down.x) < 4 && Math.abs(e.clientY - down.y) < 4);
+                  if (dateSelectAllOnMouseUpRef.current || isClick) {
+                    e.preventDefault();
+                    e.currentTarget.select();
+                    dateSelectAllOnMouseUpRef.current = false;
+                  }
+                }}
+                onClick={(e) => {
+                  const down = datePointerDownPosRef.current;
+                  datePointerDownPosRef.current = null;
+                  const isClick =
+                    !down ||
+                    (Math.abs(e.clientX - down.x) < 4 && Math.abs(e.clientY - down.y) < 4);
+                  if (isClick) {
+                    e.currentTarget.select();
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.select();
+                }}
+                onBlur={() => setDateTouched(true)}
+                onKeyDown={(e) =>
+                  focusOnEnter(e, () => {
+                    if (!dateValidation.valid) {
+                      setDateTouched(true);
+                      setErrorMsg(dateValidation.message);
+                      return;
+                    }
+                    focusAfterEnter(amountInputRef.current);
+                  })
+                }
+                className={`w-full px-3 py-2 rounded-lg border text-[13px] font-medium tabular-nums bg-white dark:bg-[#2a2a2a] outline-none transition ${
+                  showDateError
                     ? 'border-[#e03131] focus:ring-1 focus:ring-[#e03131]/30'
                     : 'border-[#e3e3e0] dark:border-[#383838] focus:border-[#37352f] dark:focus:border-[#9b9a97]'
                 }`}
               />
 
-              <div className="h-5 mt-1 flex items-center text-[11px] tabular-nums">
-                {parsedDateText ? (
+              <div className="min-h-5 mt-1 flex items-center text-[11px] leading-snug tabular-nums">
+                {parsedDate ? (
                   <span className="text-[#5a5854] dark:text-[#b8b8b5]">
-                    {formatInputDateLabel(
-                      parsedDateText.year,
-                      parsedDateText.month,
-                      parsedDateText.day,
-                    )}
+                    {parsedDate.iso} ({getDayOfWeekShort(parsedDate.year, parsedDate.month, parsedDate.day)})
                   </span>
-                ) : dateText.length === 8 ? (
+                ) : showDateError && !dateValidation.valid ? (
                   <span className="text-[#c92a2a] dark:text-[#ff8787]">
-                    올바른 날짜가 아닙니다
+                    {dateValidation.message}
                   </span>
                 ) : null}
               </div>
@@ -663,9 +720,9 @@ export function EntryModal({
                   ))}
                   {Array.from({ length: daysInPickerMonth }, (_, idx) => idx + 1).map((d) => {
                     const isSelected =
-                      parsedDateText?.year === pickerYear &&
-                      parsedDateText?.month === pickerMonth &&
-                      parsedDateText?.day === d;
+                      parsedDate?.year === pickerYear &&
+                      parsedDate?.month === pickerMonth &&
+                      parsedDate?.day === d;
                     const dow = (firstDow + d - 1) % 7;
                     return (
                       <button

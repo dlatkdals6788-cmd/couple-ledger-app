@@ -9,10 +9,171 @@ export function formatYyyyMmDd(year: number, month: number, day: number): string
 }
 
 /**
+ * 연/월/일을 ISO 날짜 문자열(예: 2027-01-01)로 변환
+ */
+export function formatIsoDate(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+}
+
+/**
  * 날짜 입력값에서 숫자만 추출해 최대 8자리로 정리 (붙여넣기 2027-01-01 대응)
  */
 export function sanitizeDateDigits(raw: string): string {
   return String(raw || '').replace(/\D/g, '').slice(0, 8);
+}
+
+/**
+ * 날짜 입력값 정리: 숫자 및 하이픈(-) 허용, 점(.)·슬래시(/)는 하이픈으로 치환, 최대 10자
+ * - 20270101 / 2027-01-01 두 형식을 모두 자연스럽게 입력·붙여넣기 가능
+ */
+export function sanitizeDateInput(raw: string): string {
+  return String(raw || '')
+    .replace(/[./]/g, '-')
+    .replace(/[^0-9-]/g, '')
+    .slice(0, 10);
+}
+
+export type DateValidationResult =
+  | {
+      valid: true;
+      year: number;
+      month: number;
+      day: number;
+      compact: string;
+      iso: string;
+    }
+  | {
+      valid: false;
+      reason: 'empty' | 'format' | 'year' | 'month' | 'day';
+      message: string;
+    };
+
+/**
+ * YYYYMMDD 또는 YYYY-MM-DD 형식 및 실제 달력 날짜(윤년·월말 일수 포함) 적합성 검사
+ */
+export function validateDateInput(raw: string): DateValidationResult {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      reason: 'empty',
+      message: '날짜를 입력해 주세요',
+    };
+  }
+
+  let yearStr = '';
+  let monthStr = '';
+  let dayStr = '';
+
+  if (/^\d{8}$/.test(trimmed)) {
+    yearStr = trimmed.slice(0, 4);
+    monthStr = trimmed.slice(4, 6);
+    dayStr = trimmed.slice(6, 8);
+  } else if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    [yearStr, monthStr, dayStr] = trimmed.split('-');
+  } else {
+    const partialMonthMatch = trimmed.match(/^\d{4}-?(\d{2})(?:-\d{0,2}|\d{0,1})?$/);
+    if (partialMonthMatch) {
+      const m = Number(partialMonthMatch[1]);
+      if (m < 1 || m > 12) {
+        return {
+          valid: false,
+          reason: 'month',
+          message: '월은 01~12 사이로 입력',
+        };
+      }
+    }
+    return {
+      valid: false,
+      reason: 'format',
+      message: '형식: YYYYMMDD 또는 YYYY-MM-DD',
+    };
+  }
+
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+
+  if (year < 1900 || year > 2100) {
+    return {
+      valid: false,
+      reason: 'year',
+      message: '연도는 1900~2100 사이로 입력',
+    };
+  }
+
+  if (month < 1 || month > 12) {
+    return {
+      valid: false,
+      reason: 'month',
+      message: '월은 01~12 사이로 입력',
+    };
+  }
+
+  const maxDay = new Date(year, month, 0).getDate();
+  const checkDate = new Date(year, month - 1, day);
+  if (
+    day < 1 ||
+    day > maxDay ||
+    checkDate.getFullYear() !== year ||
+    checkDate.getMonth() + 1 !== month ||
+    checkDate.getDate() !== day
+  ) {
+    return {
+      valid: false,
+      reason: 'day',
+      message: `${year}년 ${pad2(month)}월은 ${maxDay}일까지입니다`,
+    };
+  }
+
+  return {
+    valid: true,
+    year,
+    month,
+    day,
+    compact: formatYyyyMmDd(year, month, day),
+    iso: formatIsoDate(year, month, day),
+  };
+}
+
+/**
+ * 입력 도중 불필요한 경고를 줄이면서, 잘못된 값이나 완료·이탈 시 즉시 에러를 표시할지 판정
+ */
+export function shouldShowDateError(raw: string, touched: boolean): boolean {
+  const trimmed = String(raw || '').trim();
+  const result = validateDateInput(trimmed);
+  if (result.valid) return false;
+  if (touched) return true;
+  if (!trimmed) return false;
+
+  if (/^\d{8}$/.test(trimmed) || /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return true;
+  }
+
+  if (trimmed.includes('-')) {
+    if (!/^\d{4}-(\d{0,2}|\d{2}-\d{0,2})$/.test(trimmed)) {
+      return true;
+    }
+    const parts = trimmed.split('-');
+    if (parts[1]?.length === 2) {
+      const m = Number(parts[1]);
+      if (m < 1 || m > 12) return true;
+      if (parts[2]?.length === 2) {
+        const y = Number(parts[0]);
+        const d = Number(parts[2]);
+        const maxDay = new Date(y, m, 0).getDate();
+        if (d < 1 || d > maxDay) return true;
+      }
+    }
+    return false;
+  }
+
+  if (trimmed.length >= 6) {
+    const m = Number(trimmed.slice(4, 6));
+    if (m < 1 || m > 12) return true;
+  }
+
+  return trimmed.length > 8;
 }
 
 /**
