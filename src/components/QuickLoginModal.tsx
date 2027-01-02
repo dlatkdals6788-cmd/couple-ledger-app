@@ -77,9 +77,9 @@ export function QuickLoginModal({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-[400px] max-w-[92vw] rounded-xl bg-white dark:bg-[#2a2c31] border border-[#e3e3e0] dark:border-[#3e424a] shadow-2xl overflow-hidden text-[#37352f] dark:text-[#ecebe8]"
+        className="w-[400px] max-w-[92vw] rounded-xl bg-white dark:bg-[#343840] border border-[#e3e3e0] dark:border-[#4a505b] shadow-2xl overflow-hidden text-[#37352f] dark:text-[#ecebe8]"
       >
-        <header className="px-5 py-3.5 border-b border-[#e8e8e5] dark:border-[#3e424a] bg-[#fbfbfa] dark:bg-[#26282d] flex items-center justify-between">
+        <header className="px-5 py-3.5 border-b border-[#e8e8e5] dark:border-[#4a505b] bg-[#fbfbfa] dark:bg-[#2f333a] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-[#787774] dark:text-[#9b9a97]" />
             <h2 className="text-sm font-bold tracking-tight">DB 로그인</h2>
@@ -88,14 +88,14 @@ export function QuickLoginModal({
             type="button"
             aria-label="닫기"
             onClick={onClose}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-[#787774] hover:bg-[#efefec] dark:hover:bg-[#32353b] cursor-pointer"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-[#787774] hover:bg-[#efefec] dark:hover:bg-[#3d424b] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </header>
 
         <div className="p-5 space-y-4">
-          <div className="rounded-lg bg-[#f7f7f5] dark:bg-[#32353b] border border-[#e8e8e5] dark:border-[#3e424a] px-3.5 py-2.5 text-xs space-y-0.5">
+          <div className="rounded-lg bg-[#f7f7f5] dark:bg-[#3d424b] border border-[#e8e8e5] dark:border-[#4a505b] px-3.5 py-2.5 text-xs space-y-0.5">
             <div className="font-semibold text-[#37352f] dark:text-white truncate">{email}</div>
             {hostLabel && (
               <div className="text-[11px] text-[#787774] dark:text-[#9b9a97] truncate">
@@ -120,13 +120,13 @@ export function QuickLoginModal({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="비밀번호 입력"
-                className="flex-1 min-w-0 rounded-lg border border-[#e3e3e0] dark:border-[#3e424a] bg-white dark:bg-[#222428] px-3 py-2 text-sm outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
+                className="flex-1 min-w-0 rounded-lg border border-[#e3e3e0] dark:border-[#4a505b] bg-white dark:bg-[#2b2e34] px-3 py-2 text-sm outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
               />
               <button
                 type="button"
                 aria-label={showPassword ? '비밀번호 숨기기' : '비밀번호 보기'}
                 onClick={() => setShowPassword((v) => !v)}
-                className="w-9 h-9 rounded-lg border border-[#e3e3e0] dark:border-[#3e424a] bg-[#f7f7f5] dark:bg-[#32353b] text-[#787774] dark:text-[#b8b8b5] flex items-center justify-center cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-lg border border-[#e3e3e0] dark:border-[#4a505b] bg-[#f7f7f5] dark:bg-[#3d424b] text-[#787774] dark:text-[#b8b8b5] flex items-center justify-center cursor-pointer shrink-0"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -155,7 +155,7 @@ export function QuickLoginModal({
           )}
         </div>
 
-        <footer className="px-5 py-3 border-t border-[#e8e8e5] dark:border-[#3e424a] bg-[#fbfbfa] dark:bg-[#26282d] flex items-center justify-between gap-2">
+        <footer className="px-5 py-3 border-t border-[#e8e8e5] dark:border-[#4a505b] bg-[#fbfbfa] dark:bg-[#2f333a] flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onGoToSettings}
@@ -169,7 +169,7 @@ export function QuickLoginModal({
               type="button"
               disabled={submitting}
               onClick={onClose}
-              className="w-16 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#3e424a] bg-white dark:bg-[#32353b] text-xs font-medium cursor-pointer disabled:opacity-50"
+              className="w-16 py-1.5 rounded-lg border border-[#e3e3e0] dark:border-[#4a505b] bg-white dark:bg-[#3d424b] text-xs font-medium cursor-pointer disabled:opacity-50"
             >
               닫기
             </button>

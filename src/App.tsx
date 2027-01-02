@@ -1519,7 +1519,7 @@ export default function App() {
         defaultAccountCode={
           activeTab === 'ledger' && calendarAccountFilter !== 'ALL'
             ? calendarAccountFilter
-            : (selectedAssetCode ?? 'C')
+            : (selectedAssetCode ?? undefined)
         }
         onClose={() => setModalOpen(false)}
         onSave={handleSaveEntry}

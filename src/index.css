@@ -12,41 +12,41 @@
   }
 }
 
-/* 테마 표면 튜닝: 일반 모드(따뜻한 아이보리) · 다크 모드(부드러운 차콜) */
+/* 테마 표면 튜닝: 일반 모드(깔끔한 오프화이트) · 다크 모드(덜 어두운 부드러운 슬레이트 차콜) */
 @layer utilities {
   html:not(.dark) .bg-white {
-    background-color: #fcfbf7;
+    background-color: #fefefe;
   }
   html:not(.dark) .bg-\[\#f7f7f5\],
   html:not(.dark) .bg-\[\#fbfbfa\],
   html:not(.dark) .bg-\[\#f9f9fb\] {
-    background-color: #f5f2ea;
+    background-color: #f8f8f7;
   }
   html:not(.dark) .bg-\[\#f2f2f7\] {
-    background-color: #f0ece2;
+    background-color: #f3f4f6;
   }
   html:not(.dark) .bg-\[\#e8e8e4\],
   html:not(.dark) .bg-\[\#efefec\],
   html:not(.dark) .bg-\[\#f1f1ef\] {
-    background-color: #ebe6da;
+    background-color: #ececeb;
   }
   html:not(.dark) .border-\[\#e8e8e5\],
   html:not(.dark) .border-\[\#e3e3e0\],
   html:not(.dark) .border-\[\#e5e5ea\] {
-    border-color: #e6e0d3;
+    border-color: #e5e5e3;
   }
 
   html.dark .dark\:bg-black,
   html.dark .dark\:bg-\[\#191919\],
   html.dark .dark\:bg-\[\#141416\],
   html.dark .dark\:bg-\[\#161616\] {
-    background-color: #222428;
+    background-color: #2b2e34;
   }
   html.dark .dark\:bg-\[\#1c1c1e\],
   html.dark .dark\:bg-\[\#202020\],
   html.dark .dark\:bg-\[\#1d1d1d\],
   html.dark .dark\:bg-\[\#1e1e1e\] {
-    background-color: #2a2c31;
+    background-color: #343840;
   }
   html.dark .dark\:bg-\[\#242424\],
   html.dark .dark\:bg-\[\#252525\],
@@ -54,39 +54,39 @@
   html.dark .dark\:bg-\[\#2a2a2a\],
   html.dark .dark\:bg-\[\#2b2b2b\],
   html.dark .dark\:bg-\[\#2c2c2e\] {
-    background-color: #32353b;
+    background-color: #3d424b;
   }
   html.dark .dark\:border-\[\#2f2f2f\],
   html.dark .dark\:border-\[\#2c2c2e\],
   html.dark .dark\:border-\[\#38383a\],
   html.dark .dark\:border-\[\#383838\],
   html.dark .dark\:border-\[\#333333\] {
-    border-color: #3e424a;
+    border-color: #4a505b;
   }
 
   @media (min-width: 768px) {
     html:not(.dark) .md\:bg-white {
-      background-color: #fcfbf7;
+      background-color: #fefefe;
     }
     html:not(.dark) .md\:bg-\[\#f7f7f5\] {
-      background-color: #f5f2ea;
+      background-color: #f8f8f7;
     }
     html:not(.dark) .md\:border-\[\#e8e8e5\],
     html:not(.dark) .md\:border-\[\#e3e3e0\] {
-      border-color: #e6e0d3;
+      border-color: #e5e5e3;
     }
     html.dark .md\:dark\:bg-\[\#191919\] {
-      background-color: #222428;
+      background-color: #2b2e34;
     }
     html.dark .md\:dark\:bg-\[\#202020\] {
-      background-color: #2a2c31;
+      background-color: #343840;
     }
     html.dark .md\:dark\:bg-\[\#262626\] {
-      background-color: #32353b;
+      background-color: #3d424b;
     }
     html.dark .md\:dark\:border-\[\#2f2f2f\],
     html.dark .md\:dark\:border-\[\#333333\] {
-      border-color: #3e424a;
+      border-color: #4a505b;
     }
   }
 }

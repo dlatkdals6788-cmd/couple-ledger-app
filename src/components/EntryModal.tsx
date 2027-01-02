@@ -785,6 +785,7 @@ export function EntryModal({
                       value={fromCode}
                       options={activeCodes}
                       disabledCodes={[toCode]}
+                      selectFirstOnOpen={!isEdit}
                       onChange={(next) => {
                         setFromCode(next);
                         setErrorMsg('');
@@ -810,6 +811,7 @@ export function EntryModal({
                       value={toCode}
                       options={activeCodes}
                       disabledCodes={[fromCode]}
+                      selectFirstOnOpen={!isEdit}
                       align="right"
                       onChange={(next) => {
                         setToCode(next);
@@ -824,6 +826,7 @@ export function EntryModal({
                     buttonRef={singleAccountRef}
                     value={code}
                     options={activeCodes}
+                    selectFirstOnOpen={!isEdit}
                     onChange={(next) => {
                       setCode(next);
                       setErrorMsg('');
@@ -1056,6 +1059,7 @@ export function EntryModal({
                     value={fromCode}
                     options={activeCodes}
                     disabledCodes={[toCode]}
+                    selectFirstOnOpen={!isEdit}
                     onChange={(next) => {
                       setFromCode(next);
                       setErrorMsg('');
@@ -1076,6 +1080,7 @@ export function EntryModal({
                     value={toCode}
                     options={activeCodes}
                     disabledCodes={[fromCode]}
+                    selectFirstOnOpen={!isEdit}
                     onChange={(next) => {
                       setToCode(next);
                       setErrorMsg('');
@@ -1097,6 +1102,7 @@ export function EntryModal({
                   ariaLabel="자산(통장)"
                   value={code}
                   options={activeCodes}
+                  selectFirstOnOpen={!isEdit}
                   onChange={(next) => {
                     setCode(next);
                     setErrorMsg('');
