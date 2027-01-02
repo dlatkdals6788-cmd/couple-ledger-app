@@ -75,22 +75,28 @@ describe('calculateAnnualPlanMatrix 연간 월정산 추이 계산', () => {
     expect(matrix.savedMonthCount).toBe(2);
     expect(matrix.months[0].combinedRemaining).toBe(3700000);
     expect(matrix.months[0].combinedDeltaFromPrev).toBeNull();
+    expect(matrix.months[0].sangminDeltaFromPrev).toBeNull();
+    expect(matrix.months[0].eunjiDeltaFromPrev).toBeNull();
     expect(matrix.months[1].combinedRemaining).toBe(3600000);
     expect(matrix.months[1].combinedDeltaFromPrev).toBe(-100000);
+    expect(matrix.months[1].sangminDeltaFromPrev).toBe(-200000);
+    expect(matrix.months[1].eunjiDeltaFromPrev).toBe(100000);
     expect(matrix.months[2].hasData).toBe(false);
     expect(matrix.annualCombinedRemaining).toBe(7300000);
     expect(matrix.avgCombinedRemaining).toBe(3650000);
   });
 
-  it('항목별 변동 횟수와 월별 차이를 추적한다', () => {
+  it('항목별 변동 횟수와 월별 차이, 최대 절대값을 추적한다', () => {
     const matrix = calculateAnnualPlanMatrix(plans, 2026, masters);
     const smSal = matrix.sangminRows.find((r) => r.key === 'SM_SAL')!;
     const smCard = matrix.sangminRows.find((r) => r.key === 'SM_CARD')!;
     expect(smSal.changedCount).toBe(0);
     expect(smSal.hasVariation).toBe(false);
     expect(smSal.annualTotal).toBe(6000000);
+    expect(smSal.maxAbsAmount).toBe(3000000);
     expect(smCard.changedCount).toBe(1);
     expect(smCard.hasVariation).toBe(true);
     expect(smCard.months[1].deltaFromPrev).toBe(-200000);
+    expect(smCard.maxAbsAmount).toBe(1200000);
   });
 });

@@ -1,5 +1,10 @@
-import type { PcMonthlyPlanItem } from '../types/ledger';
-import type { PlanItemMaster } from '../types/master';
+import { calculatePcPlanTotals } from './calculations';
+import type { PcMonthlyPlanItem, PcMonthlySettlementPlan } from '../types/ledger';
+import {
+  resolveCodeName,
+  type CodeDetailItem,
+  type PlanItemMaster,
+} from '../types/master';
 import { pad2 } from '../utils/format';
 
 export interface MobilePlanGroup {
@@ -121,4 +126,79 @@ export function groupMobilePlanItems(
   return Array.from(map.values()).sort(
     (a, b) => a.sortOrder - b.sortOrder || a.groupCode.localeCompare(b.groupCode),
   );
+}
+
+export interface MonthlyPlanOwnerView {
+  items: PcMonthlyPlanItem[];
+  hasSaved: boolean;
+  remaining: number;
+}
+
+export interface MonthlyPlanViewData {
+  sangmin: MonthlyPlanOwnerView;
+  eunji: MonthlyPlanOwnerView;
+  hasAnySaved: boolean;
+  combinedRemaining: number;
+}
+
+/**
+ * 선택한 연월의 월정산 조회용 뷰 모델 생성
+ * - 저장된 값이 있으면 해당 항목과 합계를 반환
+ * - 저장된 값이 없어도 마스터(또는 최근 저장 월) 기준 빈 템플릿 항목을 반환
+ */
+export function buildMonthlyPlanViewData(params: {
+  pcPlans: readonly PcMonthlySettlementPlan[];
+  planItemMasters?: readonly PlanItemMaster[];
+  codeDetails?: readonly CodeDetailItem[];
+  year: number;
+  month: number;
+}): MonthlyPlanViewData {
+  const { pcPlans, planItemMasters = [], codeDetails = [], year, month } = params;
+  const matched = pcPlans.find((p) => p.year === year && p.month === month);
+
+  const buildTemplateForOwner = (owner: '상민' | '은지'): PcMonthlyPlanItem[] => {
+    const fromMaster = planItemMasters
+      .filter((m) => m.ownerName === owner && m.mobileVisible && isPlanItemActiveForYm(m, year, month))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.itemCode.localeCompare(b.itemCode));
+
+    if (fromMaster.length > 0) {
+      return fromMaster.map((m) => {
+        const grpDetail = codeDetails.find(
+          (d) => d.groupCode === 'MOBILE_GROUP' && d.code === m.mobileGroupCode,
+        );
+        return {
+          label: m.itemName,
+          amount: 0,
+          itemCode: m.itemCode,
+          mobileGroupCode: m.mobileGroupCode,
+          mobileGroupName:
+            resolveCodeName(codeDetails, 'MOBILE_GROUP', m.mobileGroupCode) || m.mobileGroupCode,
+          mobileGroupSortOrder: grpDetail?.sortOrder ?? 99,
+          calcTypeCode: m.calcTypeCode,
+        };
+      });
+    }
+
+    const latestPlan = [...pcPlans]
+      .sort((a, b) => b.year - a.year || b.month - a.month)
+      .find((p) => (owner === '상민' ? p.sangmin.length > 0 : p.eunji.length > 0));
+    if (!latestPlan) return [];
+    const src = owner === '상민' ? latestPlan.sangmin : latestPlan.eunji;
+    return src.map((item) => ({ ...item, amount: 0 }));
+  };
+
+  const sangminSaved = Boolean(matched && matched.sangmin.length > 0);
+  const eunjiSaved = Boolean(matched && matched.eunji.length > 0);
+  const sangminItems = sangminSaved ? matched!.sangmin : buildTemplateForOwner('상민');
+  const eunjiItems = eunjiSaved ? matched!.eunji : buildTemplateForOwner('은지');
+  const totals = matched
+    ? calculatePcPlanTotals(matched)
+    : { sangminRemaining: 0, eunjiRemaining: 0, combinedRemaining: 0 };
+
+  return {
+    sangmin: { items: sangminItems, hasSaved: sangminSaved, remaining: totals.sangminRemaining },
+    eunji: { items: eunjiItems, hasSaved: eunjiSaved, remaining: totals.eunjiRemaining },
+    hasAnySaved: sangminSaved || eunjiSaved,
+    combinedRemaining: totals.combinedRemaining,
+  };
 }

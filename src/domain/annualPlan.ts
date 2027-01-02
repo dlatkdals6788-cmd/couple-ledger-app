@@ -8,9 +8,13 @@ export interface AnnualPlanMonthSummary {
   sangminIn: number;
   sangminOut: number;
   sangminRemaining: number;
+  /** 직전 저장된 월 대비 상민 보낼 돈 증감액 (비교 대상 없으면 null) */
+  sangminDeltaFromPrev: number | null;
   eunjiIn: number;
   eunjiOut: number;
   eunjiRemaining: number;
+  /** 직전 저장된 월 대비 은지 보낼 돈 증감액 (비교 대상 없으면 null) */
+  eunjiDeltaFromPrev: number | null;
   combinedRemaining: number;
   /** 직전 저장된 월 대비 부부 합계 증감액 (비교 대상 없으면 null) */
   combinedDeltaFromPrev: number | null;
@@ -35,6 +39,8 @@ export interface AnnualPlanItemRow {
   changedCount: number;
   /** 전체 연도 중 변동이 한 번이라도 있었는지 여부 */
   hasVariation: boolean;
+  /** 저장된 월 중 절대값 최대 금액 (미니 막대 비율 계산용, 최소 1) */
+  maxAbsAmount: number;
 }
 
 export interface AnnualPlanMatrix {
@@ -115,6 +121,7 @@ function buildOwnerItemRows(
     let savedCount = 0;
     let prevSavedAmount: number | null = null;
     let changedCount = 0;
+    let maxAbsAmount = 1;
 
     for (let m = 1; m <= 12; m++) {
       const map = monthItemMaps[m - 1];
@@ -123,6 +130,8 @@ function buildOwnerItemRows(
         continue;
       }
       const amount = map.get(key)!;
+      const absAmt = Math.abs(amount);
+      if (absAmt > maxAbsAmount) maxAbsAmount = absAmt;
       const deltaFromPrev = prevSavedAmount !== null ? amount - prevSavedAmount : null;
       if (deltaFromPrev !== null && deltaFromPrev !== 0) {
         changedCount += 1;
@@ -142,6 +151,7 @@ function buildOwnerItemRows(
       savedCount,
       changedCount,
       hasVariation: changedCount > 0,
+      maxAbsAmount,
     };
   });
 }
@@ -170,6 +180,8 @@ export function calculateAnnualPlanMatrix(
   let annualEunjiOut = 0;
   let annualEunjiRemaining = 0;
   let annualCombinedRemaining = 0;
+  let prevSavedSangmin: number | null = null;
+  let prevSavedEunji: number | null = null;
   let prevSavedCombined: number | null = null;
 
   for (let m = 1; m <= 12; m++) {
@@ -182,9 +194,11 @@ export function calculateAnnualPlanMatrix(
         sangminIn: 0,
         sangminOut: 0,
         sangminRemaining: 0,
+        sangminDeltaFromPrev: null,
         eunjiIn: 0,
         eunjiOut: 0,
         eunjiRemaining: 0,
+        eunjiDeltaFromPrev: null,
         combinedRemaining: 0,
         combinedDeltaFromPrev: null,
       });
@@ -194,9 +208,15 @@ export function calculateAnnualPlanMatrix(
     const sSign = sumSign(plan.sangmin);
     const eSign = sumSign(plan.eunji);
     const totals = calculatePcPlanTotals(plan);
+    const sangminDelta =
+      prevSavedSangmin !== null ? totals.sangminRemaining - prevSavedSangmin : null;
+    const eunjiDelta =
+      prevSavedEunji !== null ? totals.eunjiRemaining - prevSavedEunji : null;
     const delta =
       prevSavedCombined !== null ? totals.combinedRemaining - prevSavedCombined : null;
 
+    prevSavedSangmin = totals.sangminRemaining;
+    prevSavedEunji = totals.eunjiRemaining;
     prevSavedCombined = totals.combinedRemaining;
     savedMonthCount += 1;
     annualSangminIn += sSign.inSum;
@@ -213,9 +233,11 @@ export function calculateAnnualPlanMatrix(
       sangminIn: sSign.inSum,
       sangminOut: sSign.outSum,
       sangminRemaining: totals.sangminRemaining,
+      sangminDeltaFromPrev: sangminDelta,
       eunjiIn: eSign.inSum,
       eunjiOut: eSign.outSum,
       eunjiRemaining: totals.eunjiRemaining,
+      eunjiDeltaFromPrev: eunjiDelta,
       combinedRemaining: totals.combinedRemaining,
       combinedDeltaFromPrev: delta,
     });

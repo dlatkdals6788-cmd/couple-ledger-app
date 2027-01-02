@@ -6,43 +6,35 @@ import {
   CashFlowDashboard,
   getGroupColorClass,
 } from '../components/CashFlowCharts';
-import { MobileMonthlyPlanEditor } from '../components/MobileMonthlyPlanEditor';
 import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
+import { calculateAnnualPlanMatrix } from '../domain/annualPlan';
 import {
   calculateAnnualAccountMatrix,
-  calculatePcPlanTotals,
   calculateScopedAnnualCashFlow,
   calculateStatsAggregation,
   filterAccountsByScope,
   getAssetGroupNames,
   type AssetScope,
 } from '../domain/calculations';
-import { groupMobilePlanItems, isPlanItemActiveForYm } from '../domain/planUtils';
-import type { SupabaseRepository } from '../repositories/SupabaseRepository';
+import { getOwnerOrder, type PlanOwner } from '../domain/ownerOrder';
 import type {
   CodeMasterItem,
   JournalEntry,
   OpeningBalanceItem,
-  PcMonthlyPlanItem,
   PcMonthlySettlementPlan,
 } from '../types/ledger';
-import {
-  resolveCodeName,
-  type CodeDetailItem,
-  type PlanItemMaster,
-} from '../types/master';
+import type { PlanItemMaster } from '../types/master';
 import { formatKrw, formatNumber } from '../utils/format';
 
 interface StatsPageProps {
   year: number;
   month: number;
+  primaryOwner?: PlanOwner;
   codeMaster: readonly CodeMasterItem[];
   entries: readonly JournalEntry[];
   openingBalances: readonly OpeningBalanceItem[];
   pcPlans: readonly PcMonthlySettlementPlan[];
   planItemMasters?: readonly PlanItemMaster[];
-  codeDetails?: readonly CodeDetailItem[];
-  supabaseRepository?: SupabaseRepository | null;
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onPrevYear?: () => void;
@@ -50,14 +42,12 @@ interface StatsPageProps {
   onGoCurrentMonth?: () => void;
   onGoCurrentYear?: () => void;
   onSelectMonth?: (nextMonth: number) => void;
-  onRefreshLedger?: () => Promise<void>;
-  onMobileOverlayChange?: (closeFn: (() => void) | null) => void;
+  onOpenPlanMonth?: (nextMonth: number) => void;
   onNotify?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
 type StatsTab = 'flow' | 'agg' | 'annual' | 'plan';
 type AnnualViewMode = 'balance' | 'in' | 'out' | 'detail';
-type PlanSubMode = 'view' | 'annual' | 'edit';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value);
@@ -69,20 +59,18 @@ function escapeCsvCell(value: string | number): string {
 
 /**
  * ③ 통계
- * - PC · 모바일 공통: 현금흐름 | 집계표 | 연간 표 (1~12월) | 월 정산
- * - 모바일 월 정산: 조회 | 입력(상민/은지 + 계산기 키패드 + 세부 계산기)
+ * - PC · 모바일 공통: 현금흐름 | 집계표 | 연간 표 (1~12월) | 월 정산 (연간 추이·항목별 월별 데이터)
  * - 자산그룹 동적 필터: 전체 + 코드마스터/DB의 자산그룹명
  */
 export function StatsPage({
   year,
   month,
+  primaryOwner = '상민',
   codeMaster,
   entries,
   openingBalances,
   pcPlans,
   planItemMasters = [],
-  codeDetails = [],
-  supabaseRepository = null,
   onPrevMonth,
   onNextMonth,
   onPrevYear,
@@ -90,14 +78,13 @@ export function StatsPage({
   onGoCurrentMonth,
   onGoCurrentYear,
   onSelectMonth,
-  onRefreshLedger,
-  onMobileOverlayChange,
+  onOpenPlanMonth,
   onNotify,
 }: StatsPageProps) {
   const [tab, setTab] = useState<StatsTab>('flow');
   const [scope, setScope] = useState<AssetScope>('ALL');
   const [annualMode, setAnnualMode] = useState<AnnualViewMode>('balance');
-  const [planSubMode, setPlanSubMode] = useState<PlanSubMode>('view');
+  const ownerOrder = useMemo(() => getOwnerOrder(primaryOwner), [primaryOwner]);
 
   const allAggRaw = useMemo(
     () => calculateStatsAggregation(entries, codeMaster, year, month, openingBalances),
@@ -151,56 +138,10 @@ export function StatsPage({
     [entries, codeMaster, year, effectiveScope, openingBalances],
   );
 
-  // 월정산 읽기 전용 데이터: 저장된 값이 없어도 항목 템플릿(금액 빈칸)을 항상 표시
-  const planView = useMemo(() => {
-    const matched = pcPlans.find((p) => p.year === year && p.month === month);
-    const buildTemplateForOwner = (owner: '상민' | '은지'): PcMonthlyPlanItem[] => {
-      const fromMaster = planItemMasters
-        .filter((m) => m.ownerName === owner && m.mobileVisible && isPlanItemActiveForYm(m, year, month))
-        .sort((a, b) => a.sortOrder - b.sortOrder || a.itemCode.localeCompare(b.itemCode));
-
-      if (fromMaster.length > 0) {
-        return fromMaster.map((m) => {
-          const grpDetail = codeDetails.find(
-            (d) => d.groupCode === 'MOBILE_GROUP' && d.code === m.mobileGroupCode,
-          );
-          return {
-            label: m.itemName,
-            amount: 0,
-            itemCode: m.itemCode,
-            mobileGroupCode: m.mobileGroupCode,
-            mobileGroupName:
-              resolveCodeName(codeDetails, 'MOBILE_GROUP', m.mobileGroupCode) || m.mobileGroupCode,
-            mobileGroupSortOrder: grpDetail?.sortOrder ?? 99,
-            calcTypeCode: m.calcTypeCode,
-          };
-        });
-      }
-
-      // 더미 모드 등 마스터가 비어 있으면 가장 최근 저장된 정산의 항목 구조를 참고
-      const latestPlan = [...pcPlans]
-        .sort((a, b) => b.year - a.year || b.month - a.month)
-        .find((p) => (owner === '상민' ? p.sangmin.length > 0 : p.eunji.length > 0));
-      if (!latestPlan) return [];
-      const src = owner === '상민' ? latestPlan.sangmin : latestPlan.eunji;
-      return src.map((item) => ({ ...item, amount: 0 }));
-    };
-
-    const sangminSaved = Boolean(matched && matched.sangmin.length > 0);
-    const eunjiSaved = Boolean(matched && matched.eunji.length > 0);
-    const sangminItems = sangminSaved ? matched!.sangmin : buildTemplateForOwner('상민');
-    const eunjiItems = eunjiSaved ? matched!.eunji : buildTemplateForOwner('은지');
-    const totals = matched
-      ? calculatePcPlanTotals(matched)
-      : { sangminRemaining: 0, eunjiRemaining: 0, combinedRemaining: 0 };
-
-    return {
-      sangmin: { items: sangminItems, hasSaved: sangminSaved, remaining: totals.sangminRemaining },
-      eunji: { items: eunjiItems, hasSaved: eunjiSaved, remaining: totals.eunjiRemaining },
-      hasAnySaved: sangminSaved || eunjiSaved,
-      combinedRemaining: totals.combinedRemaining,
-    };
-  }, [pcPlans, planItemMasters, codeDetails, year, month]);
+  const annualPlanMatrix = useMemo(
+    () => calculateAnnualPlanMatrix(pcPlans, year, planItemMasters),
+    [pcPlans, year, planItemMasters],
+  );
 
   const handleExportAnnualCsv = () => {
     const lines: string[] = [];
@@ -294,7 +235,7 @@ export function StatsPage({
     setTab('agg');
   };
 
-  const isAnnual = tab === 'annual' || (tab === 'plan' && planSubMode === 'annual');
+  const isAnnual = tab === 'annual' || tab === 'plan';
   const activeFlowMonth = annualCashFlow.months[month - 1];
 
   return (
@@ -371,13 +312,22 @@ export function StatsPage({
               <PcHeaderKpi label="출금" value={formatNumber(totalOut)} tone="out" />
               <PcHeaderKpi label="누적 잔액" value={formatKrw(totalBalance)} />
             </>
-          ) : planView.hasAnySaved ? (
+          ) : annualPlanMatrix.savedMonthCount > 0 ? (
             <>
-              <PcHeaderKpi label="상민" value={formatNumber(planView.sangmin.remaining)} />
-              <PcHeaderKpi label="은지" value={formatNumber(planView.eunji.remaining)} />
+              {ownerOrder.map((name) => (
+                <PcHeaderKpi
+                  key={name}
+                  label={`연간 ${name}`}
+                  value={formatNumber(
+                    name === '상민'
+                      ? annualPlanMatrix.annualSangminRemaining
+                      : annualPlanMatrix.annualEunjiRemaining,
+                  )}
+                />
+              ))}
               <PcHeaderKpi
-                label="공동 입금 예정"
-                value={formatKrw(planView.combinedRemaining)}
+                label="연간 공동 입금"
+                value={formatKrw(annualPlanMatrix.annualCombinedRemaining)}
                 tone="in"
               />
             </>
@@ -415,7 +365,7 @@ export function StatsPage({
           {tab !== 'plan' && (
             <AssetScopeToggle scope={effectiveScope} groupNames={groupNames} onChange={setScope} />
           )}
-          {isAnnual && (
+          {tab === 'annual' && (
             <button
               type="button"
               onClick={handleExportAnnualCsv}
@@ -968,217 +918,13 @@ export function StatsPage({
             </div>
           </div>
         ) : (
-          <div className="space-y-3 md:space-y-4">
-            {/* PC 전용: 월별 | 연간 (1~12월) 전환 */}
-            <div className="hidden md:flex items-center justify-between gap-2">
-              <div className="inline-flex items-center bg-[#efefec] dark:bg-[#2a2a2a] p-0.5 rounded-md text-xs font-medium">
-                <button
-                  type="button"
-                  onClick={() => setPlanSubMode('view')}
-                  className={`px-3 py-1 rounded cursor-pointer transition whitespace-nowrap ${
-                    planSubMode !== 'annual'
-                      ? 'bg-white dark:bg-[#3f444e] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                      : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-                  }`}
-                >
-                  월별 보기
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPlanSubMode('annual')}
-                  className={`px-3 py-1 rounded cursor-pointer transition whitespace-nowrap ${
-                    planSubMode === 'annual'
-                      ? 'bg-white dark:bg-[#3f444e] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                      : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-                  }`}
-                >
-                  연간 보기 (1~12월)
-                </button>
-              </div>
-              {planSubMode === 'annual' && (
-                <span className="text-[11px] text-[#787774] dark:text-[#9b9a97]">
-                  월 헤더를 클릭하면 해당 월 상세로 이동합니다
-                </span>
-              )}
-            </div>
-
-            {/* 모바일 전용: 월별 조회 | 연간 추이 | 입력 전환 */}
-            <div className="md:hidden grid grid-cols-3 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setPlanSubMode('view')}
-                className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
-                  planSubMode === 'view'
-                    ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
-                    : 'text-[#636366] dark:text-[#98989d]'
-                }`}
-              >
-                월별 조회
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlanSubMode('annual')}
-                className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
-                  planSubMode === 'annual'
-                    ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
-                    : 'text-[#636366] dark:text-[#98989d]'
-                }`}
-              >
-                연간 추이
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlanSubMode('edit')}
-                className={`py-1.5 rounded-[10px] cursor-pointer transition whitespace-nowrap ${
-                  planSubMode === 'edit'
-                    ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
-                    : 'text-[#636366] dark:text-[#98989d]'
-                }`}
-              >
-                입력
-              </button>
-            </div>
-
-            {planSubMode === 'annual' && (
-              <AnnualMonthlyPlanView
-                year={year}
-                pcPlans={pcPlans}
-                planItemMasters={planItemMasters}
-                onSelectMonth={(m) => {
-                  onSelectMonth?.(m);
-                  setPlanSubMode('view');
-                }}
-              />
-            )}
-
-            {planSubMode === 'edit' && (
-              <div className="md:hidden">
-                <MobileMonthlyPlanEditor
-                  repository={supabaseRepository}
-                  year={year}
-                  month={month}
-                  onRefreshLedger={onRefreshLedger ?? (async () => {})}
-                  onNotify={onNotify ?? (() => {})}
-                  onMobileOverlayChange={onMobileOverlayChange}
-                />
-              </div>
-            )}
-
-            <div
-              className={`space-y-3 md:space-y-4 ${
-                planSubMode === 'annual'
-                  ? 'hidden'
-                  : planSubMode === 'edit'
-                    ? 'hidden md:block'
-                    : ''
-              }`}
-            >
-              <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
-                {(
-                  [
-                    ['상민 월 정산', planView.sangmin],
-                    ['은지 월 정산', planView.eunji],
-                  ] as const
-                ).map(([title, ownerData]) => {
-                  const { items, hasSaved, remaining } = ownerData;
-                  const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
-                  const groups = hasGroups ? groupMobilePlanItems(items) : [];
-                  return (
-                    <div
-                      key={title}
-                      className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs flex flex-col"
-                    >
-                      <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
-                        <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
-                      </div>
-                      {items.length === 0 ? (
-                        <div className="flex-1 min-h-[120px]" />
-                      ) : hasGroups ? (
-                        <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
-                          {groups.map((grp) => (
-                            <div key={grp.groupCode}>
-                              <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
-                                <span>{grp.groupName}</span>
-                                <span
-                                  className={`tabular-nums min-w-[3rem] text-right ${
-                                    grp.subtotal >= 0
-                                      ? 'text-[#007aff] dark:text-[#409cff]'
-                                      : 'text-[#636366] dark:text-[#aeaeb2]'
-                                  }`}
-                                >
-                                  {hasSaved ? formatNumber(grp.subtotal) : ''}
-                                </span>
-                              </div>
-                              <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
-                                {grp.items.map((item, idx) => (
-                                  <div
-                                    key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
-                                    className="px-4 py-2 flex justify-between items-center"
-                                  >
-                                    <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
-                                      {item.label}
-                                    </span>
-                                    <span
-                                      className={`tabular-nums font-medium min-w-[3rem] text-right ${
-                                        item.amount >= 0
-                                          ? 'text-[#007aff] dark:text-[#409cff]'
-                                          : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                      }`}
-                                    >
-                                      {hasSaved ? formatNumber(item.amount) : ''}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
-                          {items.map((item) => (
-                            <div
-                              key={item.label}
-                              className="px-4 py-2.5 flex justify-between items-center"
-                            >
-                              <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                                {item.label}
-                              </span>
-                              <span
-                                className={`tabular-nums font-medium min-w-[3rem] text-right ${
-                                  item.amount >= 0
-                                    ? 'text-[#007aff] dark:text-[#409cff]'
-                                    : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                }`}
-                              >
-                                {hasSaved ? formatNumber(item.amount) : ''}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold min-h-[42px]">
-                        <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                          공동통장 보낼 돈
-                        </span>
-                        <span className="tabular-nums text-[#007aff] dark:text-[#409cff] min-w-[4rem] text-right">
-                          {hasSaved ? formatKrw(remaining) : ''}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none min-h-[50px]">
-                <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
-                  부부 합계 공동 입금 예정
-                </span>
-                <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white min-w-[4rem] text-right">
-                  {planView.hasAnySaved ? formatKrw(planView.combinedRemaining) : ''}
-                </span>
-              </div>
-            </div>
-          </div>
+          <AnnualMonthlyPlanView
+            year={year}
+            pcPlans={pcPlans}
+            planItemMasters={planItemMasters}
+            primaryOwner={primaryOwner}
+            onSelectMonth={onOpenPlanMonth ?? onSelectMonth}
+          />
         )}
       </div>
     </div>

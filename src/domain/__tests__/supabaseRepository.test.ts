@@ -362,4 +362,18 @@ describe('SupabaseRepository 표준 테이블(_MST/_DTL/_INFO) 매핑 및 CRUD �
     const codes = await repo.getCodeMaster();
     expect(codes.find((c) => c.code === 'G')?.group).toBe('노후 · 연금');
   });
+
+  it('getCurrentUserOwner: tb_user_auth_info에서 로그인 사용자 소유자(상민/은지)를 판정한다', async () => {
+    const { client, tables } = createMockClient();
+    const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
+
+    tables.tb_user_auth_info = [];
+    expect(await repo.getCurrentUserOwner()).toBeNull();
+
+    tables.tb_user_auth_info = [{ disp_nm: '은지', role_cd: 'member' }];
+    expect(await repo.getCurrentUserOwner()).toBe('은지');
+
+    tables.tb_user_auth_info = [{ disp_nm: '', role_cd: 'owner' }];
+    expect(await repo.getCurrentUserOwner()).toBe('상민');
+  });
 });

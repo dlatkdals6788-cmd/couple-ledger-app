@@ -16,6 +16,7 @@ import { EntryModal } from './components/EntryModal';
 import { QuickLoginModal } from './components/QuickLoginModal';
 import { parseAndValidateBackupJson } from './domain/backup';
 import { exportEntriesToCsv, importEntriesFromCsv } from './domain/csv';
+import type { PlanOwner } from './domain/ownerOrder';
 import { useIsDesktop } from './hooks/useIsDesktop';
 import { AssetsPage } from './pages/AssetsPage';
 import { CodeManagePage } from './pages/CodeManagePage';
@@ -160,6 +161,7 @@ export default function App() {
   const [pcPlans, setPcPlans] = useState<PcMonthlySettlementPlan[]>([]);
   const [planItemMasters, setPlanItemMasters] = useState<PlanItemMaster[]>([]);
   const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
+  const [currentUserOwner, setCurrentUserOwner] = useState<PlanOwner>('상민');
   const [pendingOps, setPendingOps] = useState<PendingSyncOp[]>(() => loadOutbox());
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -290,6 +292,31 @@ export default function App() {
     setSelectedDay(home.day);
     setNavResetToken((t) => t + 1);
   }, [getHomeDate]);
+
+  const handleOpenPlanMonth = useCallback(
+    (targetMonth: number) => {
+      activeTabRef.current = 'plan';
+      selectedAssetCodeRef.current = null;
+      mobileOverlayBackRef.current = null;
+
+      setActiveTab('plan');
+      setMonth(targetMonth);
+      setDaySheetOpen(false);
+      setSelectedAssetCode(null);
+      scrollToTop();
+
+      if (!isDesktopRef.current || typeof window === 'undefined' || !window.history?.pushState) {
+        return;
+      }
+      const nextState = buildNavHistoryState('plan', null, null);
+      const curState = window.history.state as Partial<BubuNavHistoryState> | null;
+      if (curState?.__bubuNav && curState.tab === 'plan') {
+        return;
+      }
+      window.history.pushState(nextState, '', window.location.href);
+    },
+    [scrollToTop],
+  );
 
   const navigateTab = useCallback(
     (nextTab: AppTab, nextAssetCode: AccountCode | null = null, pushHistory = true) => {
@@ -518,6 +545,7 @@ export default function App() {
           setPcPlans(snapshot.pcMonthlyPlans);
           setPlanItemMasters(snapshot.planItemMasters);
           setCodeDetails(snapshot.codeDetails);
+          setCurrentUserOwner(snapshot.currentUserOwner ?? '상민');
           setSupabaseConfig((prev) => {
             const updated: SavedSupabaseConnection = {
               ...prev,
@@ -544,6 +572,7 @@ export default function App() {
           setPcPlans(snapshot.pcMonthlyPlans);
           setPlanItemMasters([]);
           setCodeDetails([]);
+          setCurrentUserOwner('상민');
           setSheetsConfig((prev) => {
             const updated: SavedSheetsConnection = {
               ...prev,
@@ -564,6 +593,7 @@ export default function App() {
           setPcPlans(plans);
           setPlanItemMasters([]);
           setCodeDetails([]);
+          setCurrentUserOwner('상민');
         }
         return true;
       } catch (err) {
@@ -864,6 +894,7 @@ export default function App() {
       setPcPlans(snapshot.pcMonthlyPlans);
       setPlanItemMasters(snapshot.planItemMasters);
       setCodeDetails(snapshot.codeDetails);
+      setCurrentUserOwner(snapshot.currentUserOwner ?? '상민');
       const now = new Date();
       setYear(now.getFullYear());
       setMonth(now.getMonth() + 1);
@@ -908,6 +939,7 @@ export default function App() {
       setOpeningBalances([]);
       setPlanItemMasters([]);
       setCodeDetails([]);
+      setCurrentUserOwner('상민');
       const fallbackSheets = sheetsConfig.mode === 'sheets';
       if (!fallbackSheets) {
         setYear(2027);
@@ -1487,13 +1519,12 @@ export default function App() {
             <StatsPage
               year={year}
               month={month}
+              primaryOwner={demoPreviewMode ? '상민' : currentUserOwner}
               codeMaster={codeMaster}
               entries={entries}
               openingBalances={openingBalances}
               pcPlans={pcPlans}
               planItemMasters={planItemMasters}
-              codeDetails={codeDetails}
-              supabaseRepository={!demoPreviewMode ? supabaseRepository : null}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
               onPrevYear={handlePrevYear}
@@ -1501,10 +1532,7 @@ export default function App() {
               onGoCurrentMonth={handleGoToday}
               onGoCurrentYear={handleGoToday}
               onSelectMonth={(nextMonth) => setMonth(nextMonth)}
-              onRefreshLedger={async () => {
-                await loadFromRepository(activeRepository, false, { silent: true });
-              }}
-              onMobileOverlayChange={handleMobileOverlayChange}
+              onOpenPlanMonth={handleOpenPlanMonth}
               onNotify={showToast}
             />
           )}
@@ -1514,8 +1542,10 @@ export default function App() {
               repository={!demoPreviewMode ? supabaseRepository : null}
               year={year}
               month={month}
+              primaryOwner={demoPreviewMode ? '상민' : currentUserOwner}
               pcPlans={pcPlans}
               planItemMasters={planItemMasters}
+              codeDetails={codeDetails}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
               onPrevYear={handlePrevYear}

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, Copy, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { getOwnerOrder, type PlanOwner } from '../domain/ownerOrder';
 import { buildDraftRowsForMonth, type DetailLite, type DraftPlanRow } from '../domain/planDraft';
 import {
   calculateOwnerSettlement,
@@ -20,6 +21,7 @@ interface MobileMonthlyPlanEditorProps {
   repository: SupabaseRepository | null;
   year: number;
   month: number;
+  primaryOwner?: PlanOwner;
   onRefreshLedger: () => Promise<void>;
   onNotify: (msg: string, kind?: 'ok' | 'err') => void;
   onMobileOverlayChange?: (closeFn: (() => void) | null) => void;
@@ -407,11 +409,20 @@ export function MobileMonthlyPlanEditor({
   repository,
   year,
   month,
+  primaryOwner = '상민',
   onRefreshLedger,
   onNotify,
   onMobileOverlayChange,
 }: MobileMonthlyPlanEditorProps) {
-  const [owner, setOwner] = useState<'상민' | '은지'>('상민');
+  const [owner, setOwner] = useState<PlanOwner>(primaryOwner);
+  const userSwitchedOwnerRef = useRef(false);
+  const ownerOrder = useMemo(() => getOwnerOrder(primaryOwner), [primaryOwner]);
+
+  useEffect(() => {
+    if (!userSwitchedOwnerRef.current) {
+      setOwner(primaryOwner);
+    }
+  }, [primaryOwner]);
   const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
   const [fixedMasters, setFixedMasters] = useState<FixedExpenseItem[]>([]);
   const [draftRows, setDraftRows] = useState<DraftPlanRow[]>([]);
@@ -638,9 +649,9 @@ export function MobileMonthlyPlanEditor({
 
   return (
     <div className={`space-y-3 ${activeKeypadRow ? 'pb-[310px]' : ''}`}>
-      {/* 상민 | 은지 선택 탭 */}
+      {/* 로그인 사용자 우선 2열 선택 탭 */}
       <div className="grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-bold">
-        {(['상민', '은지'] as const).map((name) => {
+        {ownerOrder.map((name) => {
           const active = owner === name;
           const rem = name === '상민' ? sangminTotals.remaining : eunjiTotals.remaining;
           return (
@@ -648,6 +659,7 @@ export function MobileMonthlyPlanEditor({
               key={name}
               type="button"
               onClick={() => {
+                userSwitchedOwnerRef.current = true;
                 setOwner(name);
                 setActiveRowKey(null);
               }}

@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createTransferPair } from '../domain/calculations';
+import { resolveOwnerFromAuthRow, type PlanOwner } from '../domain/ownerOrder';
 import { generateSortKey } from '../domain/sortKey';
 import type {
   AccountGroup,
@@ -317,6 +318,15 @@ export class SupabaseRepository implements LedgerRepository {
     return data.session?.user?.email ?? null;
   }
 
+  async getCurrentUserOwner(): Promise<PlanOwner | null> {
+    const { data, error } = await this.client
+      .from('tb_user_auth_info')
+      .select('disp_nm, role_cd')
+      .maybeSingle();
+    if (error || !data) return null;
+    return resolveOwnerFromAuthRow(data as { disp_nm?: string | null; role_cd?: string | null });
+  }
+
   async loadAllSnapshot(): Promise<{
     codeMaster: readonly CodeMasterItem[];
     entries: JournalEntry[];
@@ -324,17 +334,34 @@ export class SupabaseRepository implements LedgerRepository {
     openingBalances: OpeningBalanceItem[];
     planItemMasters: PlanItemMaster[];
     codeDetails: CodeDetailItem[];
+    currentUserOwner: PlanOwner | null;
   }> {
-    const [codeMaster, entries, pcMonthlyPlans, openingBalances, planItemMasters, codeDetails] =
-      await Promise.all([
-        this.getCodeMaster(),
-        this.getEntries(),
-        this.getPcMonthlyPlans(),
-        this.getOpeningBalances(),
-        this.getPlanItemMasters().catch(() => [] as PlanItemMaster[]),
-        this.getCodeDetails().catch(() => [] as CodeDetailItem[]),
-      ]);
-    return { codeMaster, entries, pcMonthlyPlans, openingBalances, planItemMasters, codeDetails };
+    const [
+      codeMaster,
+      entries,
+      pcMonthlyPlans,
+      openingBalances,
+      planItemMasters,
+      codeDetails,
+      currentUserOwner,
+    ] = await Promise.all([
+      this.getCodeMaster(),
+      this.getEntries(),
+      this.getPcMonthlyPlans(),
+      this.getOpeningBalances(),
+      this.getPlanItemMasters().catch(() => [] as PlanItemMaster[]),
+      this.getCodeDetails().catch(() => [] as CodeDetailItem[]),
+      this.getCurrentUserOwner().catch(() => null),
+    ]);
+    return {
+      codeMaster,
+      entries,
+      pcMonthlyPlans,
+      openingBalances,
+      planItemMasters,
+      codeDetails,
+      currentUserOwner,
+    };
   }
 
   async getCodeMaster(): Promise<readonly CodeMasterItem[]> {
