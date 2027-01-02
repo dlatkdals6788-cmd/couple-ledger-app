@@ -13,7 +13,22 @@
     <meta name="apple-mobile-web-app-title" content="부부가계부" />
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
-    <link rel="manifest" href="./manifest.webmanifest" />
+    <script>
+      (function () {
+        var sp = new URLSearchParams(window.location.search);
+        var hasShare = Boolean(sp.get('sbUrl') && sp.get('sbKey'));
+        var isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        var isStandalone =
+          Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+          navigator.standalone === true;
+        if (!(isIos && hasShare && !isStandalone)) {
+          var link = document.createElement('link');
+          link.rel = 'manifest';
+          link.href = './manifest.webmanifest';
+          document.head.appendChild(link);
+        }
+      })();
+    </script>
     <title>부부가계부</title>
   </head>
   <body class="bg-white dark:bg-[#1c1c1e] text-[#1c1c1e] dark:text-[#f2f2f7] antialiased">

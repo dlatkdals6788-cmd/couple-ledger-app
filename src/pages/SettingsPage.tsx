@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
+  ClipboardPaste,
   Cloud,
   CloudOff,
   Copy,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Lock,
@@ -18,7 +20,7 @@ import {
 } from 'lucide-react';
 import type { CodeMasterItem } from '../types/ledger';
 import type { SavedSheetsConnection, SheetSyncMode } from '../utils/sheetsConfig';
-import type { SavedSupabaseConnection } from '../utils/supabaseConfig';
+import { APP_VERSION, type SavedSupabaseConnection } from '../utils/supabaseConfig';
 import type { ThemeMode } from '../utils/theme';
 
 interface SettingsPageProps {
@@ -31,6 +33,8 @@ interface SettingsPageProps {
   syncing: boolean;
   pendingCount: number;
   codeMaster: readonly CodeMasterItem[];
+  iosShareLinkHint?: boolean;
+  onApplySupabaseShareLink?: (raw: string) => boolean;
   onChangeTheme: (next: ThemeMode) => void;
   onConnectSupabase: (params: {
     projectUrl: string;
@@ -69,6 +73,8 @@ export function SettingsPage({
   syncing,
   pendingCount,
   codeMaster,
+  iosShareLinkHint = false,
+  onApplySupabaseShareLink,
   onChangeTheme,
   onConnectSupabase,
   onSyncSupabase,
@@ -100,6 +106,9 @@ export function SettingsPage({
   const [showSbKey, setShowSbKey] = useState(false);
   const [showSbPassword, setShowSbPassword] = useState(false);
   const [sbConnecting, setSbConnecting] = useState(false);
+  const [pasteLinkInput, setPasteLinkInput] = useState('');
+  const [showPasteInput, setShowPasteInput] = useState(false);
+  const [pasteHint, setPasteHint] = useState('');
 
   const [urlInput, setUrlInput] = useState(sheetsConfig.webAppUrl);
   const [pinInput, setPinInput] = useState(sheetsConfig.pin);
@@ -235,6 +244,90 @@ export function SettingsPage({
 
           {!isSupabaseConnected ? (
             <>
+              {iosShareLinkHint && (
+                <div className="px-4 py-3 bg-[#fff8e6] dark:bg-[#332b16] text-[#7c5300] dark:text-[#ffd978] space-y-1">
+                  <div className="text-xs font-bold">📱 아이폰 홈 화면 앱 설치 안내</div>
+                  <p className="text-[11px] leading-relaxed">
+                    사파리와 홈 화면 앱은 저장 공간이 분리되어 있습니다. 지금 이 화면에서 먼저 하단{' '}
+                    <strong>[공유(□↑) → 홈 화면에 추가]</strong>를 누른 뒤, 홈 화면에 생긴{' '}
+                    <strong>&lsquo;부부가계부&rsquo;</strong> 앱을 열면 DB 주소·키가 자동으로 채워져
+                    있어 이메일·비밀번호만 입력하면 됩니다.
+                  </p>
+                </div>
+              )}
+
+              {onApplySupabaseShareLink && (
+                <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#242426] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#636366] dark:text-[#98989d]">
+                      공유 링크로 자동 입력
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPasteInput((v) => !v)}
+                      className="text-[11px] font-medium text-[#007aff] dark:text-[#409cff] cursor-pointer"
+                    >
+                      {showPasteInput ? '닫기' : '직접 붙여넣기'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setPasteHint('');
+                      try {
+                        const text = await navigator.clipboard.readText();
+                        if (!text.trim()) {
+                          setShowPasteInput(true);
+                          setPasteHint('클립보드가 비어 있습니다. 아래 칸에 직접 붙여넣어 주세요.');
+                          return;
+                        }
+                        const ok = onApplySupabaseShareLink(text);
+                        if (!ok) {
+                          setShowPasteInput(true);
+                          setPasteLinkInput(text);
+                        }
+                      } catch {
+                        setShowPasteInput(true);
+                        setPasteHint('자동 읽기가 제한되었습니다. 아래 칸에 길게 눌러 붙여넣고 [적용]을 눌러 주세요.');
+                      }
+                    }}
+                    className="w-full py-2 rounded-xl bg-white dark:bg-[#1c1c1e] border border-[#d1d1d6] dark:border-[#38383a] text-[#007aff] dark:text-[#409cff] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#f2f2f7] dark:hover:bg-[#2c2c2e]"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    <span>카톡에서 복사한 링크 자동 붙여넣기</span>
+                  </button>
+                  {showPasteInput && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={pasteLinkInput}
+                          onChange={(e) => setPasteLinkInput(e.target.value)}
+                          placeholder="https://...?sbUrl=...&sbKey=..."
+                          className="flex-1 min-w-0 rounded-xl bg-white dark:bg-[#1c1c1e] border border-[#d1d1d6] dark:border-[#38383a] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onApplySupabaseShareLink(pasteLinkInput)) {
+                              setPasteLinkInput('');
+                              setShowPasteInput(false);
+                              setPasteHint('');
+                            }
+                          }}
+                          className="px-3 py-2 rounded-xl bg-[#007aff] dark:bg-[#0a84ff] text-white font-semibold text-xs cursor-pointer shrink-0"
+                        >
+                          적용
+                        </button>
+                      </div>
+                      {pasteHint && (
+                        <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d]">{pasteHint}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <label className="px-4 py-3 flex flex-col gap-1.5">
                 <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
                   Project URL
@@ -409,12 +502,16 @@ export function SettingsPage({
                   </div>
                 )
               )}
-              <p className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed">
-                ※ 공유 링크에는 이메일·비밀번호가 포함되지 않습니다.{' '}
-                {supabaseConfig.sessionOnly
-                  ? '회사·공용 PC 모드(창 닫으면 자동 로그아웃)가 켜져 있습니다.'
-                  : '개인 기기 모드로 자동 로그인 유지 중입니다.'}
-              </p>
+              <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed space-y-0.5">
+                <p>※ 공유 링크에는 이메일·비밀번호가 포함되지 않습니다.</p>
+                <p>• 처음 설치: 카톡 링크를 사파리로 연 뒤 바로 [공유 → 홈 화면에 추가] → 홈 화면 앱 열어서 로그인</p>
+                <p>• 이미 앱이 있다면: 카톡 링크 복사 → 홈 화면 앱 [설정] → [복사한 링크 자동 붙여넣기]</p>
+                <p>
+                  {supabaseConfig.sessionOnly
+                    ? '• 현재 회사·공용 PC 모드(창 닫으면 자동 로그아웃)가 켜져 있습니다.'
+                    : '• 현재 개인 기기 모드로 자동 로그인 유지 중입니다.'}
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -863,6 +960,36 @@ export function SettingsPage({
           </div>
         </section>
       )}
+
+      {/* PC 전용 수정설계서 작성기 바로가기 */}
+      <section className="hidden md:block space-y-1.5">
+        <div className="px-1 font-semibold text-[#636366] dark:text-[#98989d]">
+          설계 도구 (PC 전용)
+        </div>
+        <div className="rounded-lg bg-white dark:bg-[#202020] border border-[#e8e8e5] dark:border-[#2f2f2f] p-4 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-[#37352f] dark:text-[#e6e6e4]">
+              수정설계서 작성기 (차수 관리)
+            </div>
+            <p className="text-[11px] text-[#787774] dark:text-[#9b9a97] mt-0.5 leading-relaxed">
+              PC·모바일 표준 구역별로 수정사항을 차수(제1차, 제2차…)로 정리하고, 토큰을 아끼는 압축 설계서를 한 번에 복사할 수 있습니다.
+            </p>
+          </div>
+          <a
+            href="./spec-studio.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 px-3.5 py-2 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 transition"
+          >
+            <span>수정설계서 작성기 열기</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </section>
+
+      <footer className="pt-2 pb-4 text-center text-[11px] text-[#8e8e93] dark:text-[#636366] tabular-nums">
+        부부가계부 · v{APP_VERSION}
+      </footer>
     </div>
   );
 }

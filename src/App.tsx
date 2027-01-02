@@ -47,6 +47,7 @@ import {
   buildSupabaseShareLink,
   consumeSharedSupabaseFromQuery,
   loadSupabaseConnection,
+  parseSupabaseShareLink,
   saveSupabaseConnection,
   type SavedSupabaseConnection,
 } from './utils/supabaseConfig';
@@ -139,6 +140,7 @@ export default function App() {
   const [editingEntry, setEditingEntry] = useState<JournalEntry | null>(null);
 
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null);
+  const [iosShareLinkHint, setIosShareLinkHint] = useState(false);
 
   const pendingOpsRef = useRef<PendingSyncOp[]>(pendingOps);
   const isFlushingRef = useRef(false);
@@ -451,7 +453,13 @@ export default function App() {
         return updated;
       });
       setActiveTab('settings');
-      showToast('공유된 Supabase 연결 정보가 입력되었습니다. 이메일과 비밀번호로 로그인하세요!');
+      if (sharedSupabase.preservedForIosHomeScreen) {
+        setIosShareLinkHint(true);
+        showToast('아이폰 앱으로 쓰시려면 먼저 [공유 → 홈 화면에 추가] 후 홈 화면 앱에서 로그인해 주세요!');
+      } else {
+        setIosShareLinkHint(false);
+        showToast('공유된 Supabase 연결 정보가 입력되었습니다. 이메일과 비밀번호로 로그인하세요!');
+      }
       return;
     }
 
@@ -470,6 +478,30 @@ export default function App() {
     setActiveTab('settings');
     showToast('공유된 시트 URL이 입력되었습니다. 접속 암호(PIN)를 넣고 연결하세요!');
   }, [showToast]);
+
+  const handleApplyPastedSupabaseLink = useCallback(
+    (raw: string): boolean => {
+      const parsed = parseSupabaseShareLink(raw);
+      if (!parsed) {
+        showToast('유효한 공유 링크가 아닙니다. 카톡에서 받은 링크 전체를 붙여넣어 주세요.', 'err');
+        return false;
+      }
+      setSupabaseConfig((prev) => {
+        const updated: SavedSupabaseConnection = {
+          ...prev,
+          enabled: false,
+          projectUrl: parsed.projectUrl,
+          anonKey: parsed.anonKey,
+        };
+        saveSupabaseConnection(updated);
+        return updated;
+      });
+      setIosShareLinkHint(false);
+      showToast('공유 링크에서 DB 주소와 키를 자동 입력했습니다! 이메일과 비밀번호로 로그인하세요.');
+      return true;
+    },
+    [showToast],
+  );
 
   const handleCopySupabaseShareLink = async () => {
     if (!supabaseConfig.projectUrl || !supabaseConfig.anonKey) return;
@@ -1290,6 +1322,8 @@ export default function App() {
               syncing={syncing}
               pendingCount={pendingOps.length}
               codeMaster={codeMaster}
+              iosShareLinkHint={iosShareLinkHint}
+              onApplySupabaseShareLink={handleApplyPastedSupabaseLink}
               onChangeTheme={(next) => {
                 setTheme(next);
                 showToast(

@@ -1,3 +1,5 @@
+export const APP_VERSION = '2027.01.02-1';
+
 export interface SavedSupabaseConnection {
   enabled: boolean;
   projectUrl: string;
@@ -20,6 +22,28 @@ const DEFAULT_CONFIG: SavedSupabaseConnection = {
 };
 
 let memoryConfig: SavedSupabaseConnection = { ...DEFAULT_CONFIG };
+
+/**
+ * 현재 실행 환경이 홈 화면에 설치된 standalone PWA인지 확인 (Node/Vitest 안전)
+ */
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const matchStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  const iosStandalone =
+    typeof window.navigator !== 'undefined' &&
+    Boolean((window.navigator as { standalone?: boolean }).standalone);
+  return Boolean(matchStandalone || iosStandalone);
+}
+
+/**
+ * 현재 브라우저가 iOS(iPhone/iPad/iPod)인지 확인 (Node/Vitest 안전)
+ */
+export function isIosBrowser(): boolean {
+  if (typeof window === 'undefined' || typeof window.navigator === 'undefined') return false;
+  return /iPhone|iPad|iPod/i.test(window.navigator.userAgent);
+}
 
 /**
  * 사용자의 브라우저 저장소에만 Supabase 연결 정보(Project URL / Anon Key)를 보관합니다.
@@ -74,22 +98,86 @@ export function clearSupabaseConnection(): void {
 }
 
 /**
- * 배우자 공유 링크(?sbUrl=...&sbKey=...)에서 공개 연결 정보만 추출합니다.
- * (보안을 위해 이메일·비밀번호는 절대 링크에 포함하지 않습니다.)
+ * 카톡 공유 메시지나 URL/쿼리 문자열에서 Supabase 공개 연결 정보(sbUrl, sbKey) 추출
  */
-export function consumeSharedSupabaseFromQuery(): { projectUrl: string; anonKey: string } | null {
+export function parseSupabaseShareLink(
+  raw: string,
+): { projectUrl: string; anonKey: string } | null {
+  const input = String(raw || '').trim();
+  if (!input) return null;
+
+  let queryString = '';
+
+  const urlMatch = input.match(/https?:\/\/[^\s"'<>]+/i);
+  if (urlMatch) {
+    try {
+      const parsed = new URL(urlMatch[0]);
+      queryString = parsed.search || (parsed.hash.includes('sbUrl=') ? parsed.hash.replace(/^#/, '?') : '');
+    } catch {
+      return null;
+    }
+  } else if (input.includes('sbUrl=') && input.includes('sbKey=')) {
+    queryString = input.replace(/^[?#]/, '');
+  } else {
+    return null;
+  }
+
+  if (!queryString) return null;
+  const params = new URLSearchParams(queryString.startsWith('?') ? queryString.slice(1) : queryString);
+  const sbUrl = params.get('sbUrl')?.trim() ?? '';
+  const sbKey = params.get('sbKey')?.trim() ?? '';
+
+  if (!sbUrl.startsWith('https://') || sbKey.length < 10) return null;
+  return { projectUrl: sbUrl, anonKey: sbKey };
+}
+
+/**
+ * 배우자 공유 링크(?sbUrl=...&sbKey=...)에서 공개 연결 정보만 추출합니다.
+ * - iOS 사파리(홈 화면 추가 전)에서는 홈 화면에 추가할 때 URL이 유지되도록 쿼리를 지우지 않습니다.
+ * - 보안을 위해 이메일·비밀번호는 절대 링크에 포함하지 않습니다.
+ */
+export function consumeSharedSupabaseFromQuery(): {
+  projectUrl: string;
+  anonKey: string;
+  preservedForIosHomeScreen: boolean;
+} | null {
   try {
-    const params = new URLSearchParams(window.location.search);
-    const sbUrl = params.get('sbUrl')?.trim() ?? '';
-    const sbKey = params.get('sbKey')?.trim() ?? '';
+    const searchParams = new URLSearchParams(window.location.search);
+    let sbUrl = searchParams.get('sbUrl')?.trim() ?? '';
+    let sbKey = searchParams.get('sbKey')?.trim() ?? '';
+    let source: 'search' | 'hash' = 'search';
+
+    if ((!sbUrl || !sbKey) && window.location.hash.includes('sbUrl=')) {
+      const hashRaw = window.location.hash.replace(/^#\/?/, '');
+      const hashQuery = hashRaw.includes('?') ? hashRaw.slice(hashRaw.indexOf('?') + 1) : hashRaw;
+      const hashParams = new URLSearchParams(hashQuery);
+      sbUrl = hashParams.get('sbUrl')?.trim() ?? '';
+      sbKey = hashParams.get('sbKey')?.trim() ?? '';
+      source = 'hash';
+    }
+
     if (!sbUrl || !sbKey) return null;
 
-    params.delete('sbUrl');
-    params.delete('sbKey');
-    const cleanQuery = params.toString();
-    const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
-    window.history.replaceState(null, '', nextUrl);
-    return { projectUrl: sbUrl, anonKey: sbKey };
+    const keepInUrl = isIosBrowser() && !isStandalonePwa();
+
+    if (!keepInUrl) {
+      if (source === 'search') {
+        searchParams.delete('sbUrl');
+        searchParams.delete('sbKey');
+        const cleanQuery = searchParams.toString();
+        const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+        window.history.replaceState(null, '', nextUrl);
+      } else {
+        const nextUrl = `${window.location.pathname}${window.location.search}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
+
+    return {
+      projectUrl: sbUrl,
+      anonKey: sbKey,
+      preservedForIosHomeScreen: keepInUrl,
+    };
   } catch {
     return null;
   }
