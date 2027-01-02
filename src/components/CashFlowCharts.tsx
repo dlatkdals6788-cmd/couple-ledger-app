@@ -1,18 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  filterAccountsByScope,
-  isInvestmentAccount,
-  type AssetScope,
-  type ScopedAnnualCashFlowResult,
-  type StatsAccountRow,
+import type {
+  AssetScope,
+  ScopedAnnualCashFlowResult,
+  StatsAccountRow,
 } from '../domain/calculations';
-import type { CodeMasterItem } from '../types/ledger';
 import { formatCompactKrw, formatKrw, formatNumber } from '../utils/format';
 
 interface CashFlowDashboardProps {
   year: number;
   month: number;
   scope: AssetScope;
+  groupNames: readonly string[];
   onChangeScope: (next: AssetScope) => void;
   aggRows: readonly StatsAccountRow[];
   allAggRows: readonly StatsAccountRow[];
@@ -20,15 +18,23 @@ interface CashFlowDashboardProps {
   onSelectMonth: (nextMonth: number) => void;
 }
 
-const SCOPE_LABELS: Record<AssetScope, string> = {
-  all: '전체',
-  bank: '통장(투자 제외)',
-  invest: '투자',
-};
+const GROUP_COLORS = [
+  'bg-[#1c7ed6] dark:bg-[#409cff]',
+  'bg-[#e67700] dark:bg-[#ffa94d]',
+  'bg-[#2b8a3e] dark:bg-[#51cf66]',
+  'bg-[#7048e8] dark:bg-[#9775fa]',
+  'bg-[#0ca678] dark:bg-[#38d9a9]',
+  'bg-[#495057] dark:bg-[#868e96]',
+] as const;
+
+export function getGroupColorClass(groupName: string, groupNames: readonly string[]): string {
+  const idx = groupNames.indexOf(groupName);
+  return GROUP_COLORS[(idx >= 0 ? idx : 0) % GROUP_COLORS.length];
+}
 
 /**
  * PC · 모바일 공통 가시성 중심 현금흐름 대시보드 (순수 반응형 SVG)
- * - 통장 vs 투자 비중 분리 막대 (클릭 시 범위 즉시 전환)
+ * - 자산그룹별 구성 비중 막대 (그룹 클릭 시 즉시 필터 전환)
  * - 당월 현금흐름 요약 + 입금/출금 비례 막대 + 저축률
  * - 1~12월 입금·출금 묶음 막대 그래프 (월 클릭 시 상세 확인)
  * - 누적 잔액 추이 꺾은선/영역 차트 (실현 월 기준)
@@ -38,6 +44,7 @@ export function CashFlowDashboard({
   year,
   month,
   scope,
+  groupNames,
   onChangeScope,
   aggRows,
   allAggRows,
@@ -59,26 +66,31 @@ export function CashFlowDashboard({
     return annualCashFlow.months[inspectedMonth - 1] ?? activeMonth;
   }, [annualCashFlow.months, inspectedMonth, activeMonth]);
 
-  // 통장 vs 투자 자산 분리 비중 (전체 보기일 때만 노출)
-  const splitInfo = useMemo(() => {
-    let bankTotal = 0;
-    let investTotal = 0;
-    let hasBank = false;
-    let hasInvest = false;
-    for (const r of allAggRows) {
-      if (isInvestmentAccount(r.account)) {
-        hasInvest = true;
-        investTotal += r.endingBalance;
-      } else {
-        hasBank = true;
-        bankTotal += r.endingBalance;
-      }
+  // 자산그룹별 잔액 비중 (전체 보기 & 그룹 2개 이상일 때 표시)
+  const groupBreakdown = useMemo(() => {
+    const sums = new Map<string, number>();
+    for (const name of groupNames) {
+      sums.set(name, 0);
     }
-    const totalPos = Math.max(0, bankTotal) + Math.max(0, investTotal);
-    const bankPct = totalPos > 0 ? Math.round((Math.max(0, bankTotal) / totalPos) * 100) : 0;
-    const investPct = totalPos > 0 ? 100 - bankPct : 0;
-    return { bankTotal, investTotal, bankPct, investPct, hasBank, hasInvest };
-  }, [allAggRows]);
+    for (const r of allAggRows) {
+      const grp = (r.account.group ?? '').trim() || '기타';
+      sums.set(grp, (sums.get(grp) ?? 0) + r.endingBalance);
+    }
+    const items = Array.from(sums.entries()).map(([name, total], idx) => ({
+      name,
+      total,
+      colorClass: GROUP_COLORS[idx % GROUP_COLORS.length],
+    }));
+    const grandTotal = items.reduce((s, i) => s + i.total, 0);
+    const totalPos = items.reduce((s, i) => s + Math.max(0, i.total), 0);
+    return {
+      grandTotal,
+      items: items.map((it) => ({
+        ...it,
+        pct: totalPos > 0 ? Math.round((Math.max(0, it.total) / totalPos) * 100) : 0,
+      })),
+    };
+  }, [allAggRows, groupNames]);
 
   const maxMonthlyFlow = useMemo(() => {
     const v = Math.max(
@@ -153,68 +165,51 @@ export function CashFlowDashboard({
 
   return (
     <div className="space-y-4">
-      {/* 1. 통장 vs 투자 비중 분리 바 (전체 보기일 때 표시) */}
-      {scope === 'all' && splitInfo.hasBank && splitInfo.hasInvest && (
+      {/* 1. 자산그룹별 구성 비중 바 (전체 보기 & 그룹 2개 이상일 때 표시) */}
+      {scope === 'ALL' && groupBreakdown.items.length >= 2 && (
         <section className="rounded-2xl md:rounded-lg bg-white dark:bg-[#1c1c1e] md:dark:bg-[#202020] border border-[#e5e5ea] md:border-[#e8e8e5] dark:border-[#2c2c2e] md:dark:border-[#2f2f2f] p-4 space-y-3 shadow-2xs md:shadow-none">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-[#636366] md:text-[#787774] dark:text-[#98989d]">
-              자산 구성 (통장 vs 투자)
+              자산 구성 (자산그룹별)
             </h2>
             <span className="text-xs font-bold tabular-nums text-[#1c1c1e] md:text-[#37352f] dark:text-white">
-              총 {formatKrw(splitInfo.bankTotal + splitInfo.investTotal)}
+              총 {formatKrw(groupBreakdown.grandTotal)}
             </span>
           </div>
 
           <div className="w-full h-3.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] overflow-hidden flex">
-            <button
-              type="button"
-              aria-label="통장(투자 제외) 보기"
-              onClick={() => onChangeScope('bank')}
-              className="h-full bg-[#1c7ed6] dark:bg-[#409cff] transition-all cursor-pointer hover:opacity-90"
-              style={{ width: `${splitInfo.bankPct}%` }}
-            />
-            <button
-              type="button"
-              aria-label="투자 보기"
-              onClick={() => onChangeScope('invest')}
-              className="h-full bg-[#e67700] dark:bg-[#ffa94d] transition-all cursor-pointer hover:opacity-90"
-              style={{ width: `${splitInfo.investPct}%` }}
-            />
+            {groupBreakdown.items.map((grp) => (
+              <button
+                key={grp.name}
+                type="button"
+                aria-label={`${grp.name} 보기`}
+                onClick={() => onChangeScope(grp.name)}
+                className={`h-full transition-all cursor-pointer hover:opacity-90 ${grp.colorClass}`}
+                style={{ width: `${grp.pct}%` }}
+              />
+            ))}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <button
-              type="button"
-              onClick={() => onChangeScope('bank')}
-              className="rounded-xl md:rounded-md bg-[#f7f7f5] dark:bg-[#262629] hover:bg-[#efefec] dark:hover:bg-[#2e2e33] px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition text-left"
-            >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[#1c7ed6] dark:bg-[#409cff] shrink-0" />
-                <span className="font-medium truncate">통장</span>
-                <span className="text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
-                  {splitInfo.bankPct}%
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
+            {groupBreakdown.items.map((grp) => (
+              <button
+                key={grp.name}
+                type="button"
+                onClick={() => onChangeScope(grp.name)}
+                className="rounded-xl md:rounded-md bg-[#f7f7f5] dark:bg-[#262629] hover:bg-[#efefec] dark:hover:bg-[#2e2e33] px-3 py-2 flex flex-col items-start gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2 cursor-pointer transition text-left"
+              >
+                <span className="flex items-center gap-1.5 min-w-0 max-w-full">
+                  <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${grp.colorClass}`} />
+                  <span className="font-medium truncate">{grp.name}</span>
+                  <span className="text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums shrink-0">
+                    {grp.pct}%
+                  </span>
                 </span>
-              </span>
-              <span className="font-bold tabular-nums whitespace-nowrap">
-                {formatCompactKrw(splitInfo.bankTotal)}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeScope('invest')}
-              className="rounded-xl md:rounded-md bg-[#f7f7f5] dark:bg-[#262629] hover:bg-[#efefec] dark:hover:bg-[#2e2e33] px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition text-left"
-            >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[#e67700] dark:bg-[#ffa94d] shrink-0" />
-                <span className="font-medium truncate">투자</span>
-                <span className="text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
-                  {splitInfo.investPct}%
+                <span className="font-bold tabular-nums whitespace-nowrap shrink-0 pl-4 sm:pl-0">
+                  {formatCompactKrw(grp.total)}
                 </span>
-              </span>
-              <span className="font-bold tabular-nums whitespace-nowrap">
-                {formatCompactKrw(splitInfo.investTotal)}
-              </span>
-            </button>
+              </button>
+            ))}
           </div>
         </section>
       )}
@@ -227,7 +222,7 @@ export function CashFlowDashboard({
               {year}년 {month}월 현금흐름
             </h2>
             <span className="px-2 py-0.5 rounded-full bg-[#f1f1ef] dark:bg-[#2c2c2e] text-[10px] font-semibold text-[#5a5854] dark:text-[#c7c7c4]">
-              {SCOPE_LABELS[scope]}
+              {scope === 'ALL' ? '전체' : scope}
             </span>
           </div>
           {savingsRate !== null && (
@@ -588,7 +583,8 @@ export function CashFlowDashboard({
                 ? Math.round((Math.max(0, endingBalance) / scopeTotalBalance) * 100)
                 : 0;
             const monthNet = inSum - outSum;
-            const investAcc = isInvestmentAccount(account);
+            const grpName = (account.group ?? '').trim() || '기타';
+            const barColor = getGroupColorClass(grpName, groupNames);
             return (
               <div key={account.code} className="space-y-1 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -622,11 +618,7 @@ export function CashFlowDashboard({
                 </div>
                 <div className="w-full h-2.5 rounded-full bg-[#f2f2f7] md:bg-[#efefec] dark:bg-[#2c2c2e] overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all ${
-                      investAcc
-                        ? 'bg-[#e67700] dark:bg-[#ffa94d]'
-                        : 'bg-[#1c7ed6] md:bg-[#37352f] dark:bg-[#409cff] md:dark:bg-[#d1d1ce]'
-                    }`}
+                    className={`h-full rounded-full transition-all ${barColor}`}
                     style={{ width: `${pctWidth}%` }}
                   />
                 </div>
@@ -640,38 +632,32 @@ export function CashFlowDashboard({
 }
 
 /**
- * 통계 화면 공용 자산 범위 토글 버튼 (전체 / 통장 / 투자)
+ * 통계 화면 공용 자산그룹 필터 토글 버튼 (전체 + 코드마스터/DB의 자산그룹 동적 표시)
  */
 export function AssetScopeToggle({
   scope,
-  codeMaster,
+  groupNames,
   onChange,
   compact = false,
 }: {
   scope: AssetScope;
-  codeMaster: readonly CodeMasterItem[];
+  groupNames: readonly string[];
   onChange: (next: AssetScope) => void;
   compact?: boolean;
 }) {
-  const hasInvest = filterAccountsByScope(codeMaster, 'invest').length > 0;
-  if (!hasInvest) return null;
+  if (groupNames.length < 2) return null;
 
-  const items: readonly [AssetScope, string][] = compact
-    ? [
-        ['all', '전체'],
-        ['bank', '통장'],
-        ['invest', '투자'],
-      ]
-    : [
-        ['all', '전체'],
-        ['bank', '통장(투자 제외)'],
-        ['invest', '투자'],
-      ];
+  const items: readonly [AssetScope, string][] = [
+    ['ALL', '전체'],
+    ...groupNames.map((g): [AssetScope, string] => [g, g]),
+  ];
 
   return (
     <div
-      className={`inline-flex bg-[#e5e5ea] md:bg-[#f1f1ef] dark:bg-[#2c2c2e] md:dark:bg-[#2a2a2a] p-0.5 rounded-xl md:rounded-lg text-[11px] font-semibold ${
-        compact ? 'w-full grid grid-cols-3' : ''
+      className={`bg-[#e5e5ea] md:bg-[#f1f1ef] dark:bg-[#2c2c2e] md:dark:bg-[#2a2a2a] p-0.5 rounded-xl md:rounded-lg text-[11px] font-semibold ${
+        compact
+          ? 'w-full flex items-center gap-0.5 overflow-x-auto [&::-webkit-scrollbar]:hidden'
+          : 'inline-flex items-center gap-0.5'
       }`}
     >
       {items.map(([key, label]) => (
@@ -680,6 +666,8 @@ export function AssetScopeToggle({
           type="button"
           onClick={() => onChange(key)}
           className={`px-2.5 py-1 rounded-[9px] md:rounded-md cursor-pointer transition whitespace-nowrap text-center ${
+            compact ? 'flex-1 shrink-0' : ''
+          } ${
             scope === key
               ? 'bg-white dark:bg-[#404040] text-[#1c1c1e] md:text-[#37352f] dark:text-white shadow-2xs'
               : 'text-[#636366] md:text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'

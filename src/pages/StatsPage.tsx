@@ -1,6 +1,10 @@
 import { Fragment, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
-import { AssetScopeToggle, CashFlowDashboard } from '../components/CashFlowCharts';
+import {
+  AssetScopeToggle,
+  CashFlowDashboard,
+  getGroupColorClass,
+} from '../components/CashFlowCharts';
 import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import {
   calculateAnnualAccountMatrix,
@@ -8,6 +12,7 @@ import {
   calculateScopedAnnualCashFlow,
   calculateStatsAggregation,
   filterAccountsByScope,
+  getAssetGroupNames,
   type AssetScope,
 } from '../domain/calculations';
 import { groupMobilePlanItems, isPlanItemActiveForYm } from '../domain/planUtils';
@@ -56,7 +61,7 @@ function escapeCsvCell(value: string | number): string {
 /**
  * ③ 통계
  * - PC · 모바일 공통: 현금흐름 | 집계표 | 연간 표 (1~12월) | 월 정산
- * - 자산 범위 분리: 전체 | 통장(투자 제외) | 투자
+ * - 자산그룹 동적 필터: 전체 + 코드마스터/DB의 자산그룹명
  */
 export function StatsPage({
   year,
@@ -75,7 +80,7 @@ export function StatsPage({
   onNotify,
 }: StatsPageProps) {
   const [tab, setTab] = useState<StatsTab>('flow');
-  const [scope, setScope] = useState<AssetScope>('all');
+  const [scope, setScope] = useState<AssetScope>('ALL');
   const [annualMode, setAnnualMode] = useState<AnnualViewMode>('balance');
 
   const allAggRaw = useMemo(
@@ -94,9 +99,17 @@ export function StatsPage({
     [allAggRaw],
   );
 
+  const groupNames = useMemo(
+    () => getAssetGroupNames(allActiveAggRows.map((r) => r.account)),
+    [allActiveAggRows],
+  );
+
+  const effectiveScope: AssetScope =
+    scope !== 'ALL' && !groupNames.includes(scope) ? 'ALL' : scope;
+
   const scopedCodeMaster = useMemo(
-    () => filterAccountsByScope(codeMaster, scope),
-    [codeMaster, scope],
+    () => filterAccountsByScope(codeMaster, effectiveScope),
+    [codeMaster, effectiveScope],
   );
 
   const aggRows = useMemo(
@@ -118,8 +131,8 @@ export function StatsPage({
   );
 
   const annualCashFlow = useMemo(
-    () => calculateScopedAnnualCashFlow(entries, codeMaster, year, scope, openingBalances),
-    [entries, codeMaster, year, scope, openingBalances],
+    () => calculateScopedAnnualCashFlow(entries, codeMaster, year, effectiveScope, openingBalances),
+    [entries, codeMaster, year, effectiveScope, openingBalances],
   );
 
   // 월정산 읽기 전용 데이터: 저장된 값이 없어도 항목 템플릿(금액 빈칸)을 항상 표시
@@ -375,7 +388,7 @@ export function StatsPage({
 
         <div className="flex items-center gap-2">
           {tab !== 'plan' && (
-            <AssetScopeToggle scope={scope} codeMaster={codeMaster} onChange={setScope} />
+            <AssetScopeToggle scope={effectiveScope} groupNames={groupNames} onChange={setScope} />
           )}
           {isAnnual && (
             <button
@@ -413,7 +426,7 @@ export function StatsPage({
         </button>
       </div>
 
-      {/* 모바일 4탭 + 자산 범위 분리 */}
+      {/* 모바일 4탭 + 자산그룹 필터 */}
       <div className="md:hidden bg-white dark:bg-[#1c1c1e] px-4 py-2 border-b border-[#e5e5ea] dark:border-[#2c2c2e] space-y-2">
         <div className="grid grid-cols-4 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-[11px] font-semibold">
           {(
@@ -440,7 +453,12 @@ export function StatsPage({
         </div>
 
         {tab !== 'plan' && (
-          <AssetScopeToggle scope={scope} codeMaster={codeMaster} onChange={setScope} compact />
+          <AssetScopeToggle
+            scope={effectiveScope}
+            groupNames={groupNames}
+            onChange={setScope}
+            compact
+          />
         )}
       </div>
 
@@ -453,7 +471,8 @@ export function StatsPage({
           <CashFlowDashboard
             year={year}
             month={month}
-            scope={scope}
+            scope={effectiveScope}
+            groupNames={groupNames}
             onChangeScope={setScope}
             aggRows={aggRows}
             allAggRows={allActiveAggRows}
@@ -800,28 +819,80 @@ export function StatsPage({
                 <span className="text-right">누적 잔액</span>
               </div>
               <div className="divide-y divide-[#e5e5ea] md:divide-[#efefec] dark:divide-[#2c2c2e]">
-                {aggRows.map(({ account, inSum, outSum, endingBalance }) => (
-                  <div
-                    key={account.code}
-                    className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 md:px-4 py-3 items-center tabular-nums"
-                  >
-                    <span className="font-semibold text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7] truncate">
-                      <span className="font-mono text-[#8e8e93] dark:text-[#98989d] mr-1">
-                        {account.code}
-                      </span>
-                      {account.name}
-                    </span>
-                    <span className="text-right text-[#007aff] md:text-[#1c7ed6] dark:text-[#409cff] md:dark:text-[#74c0fc] font-medium whitespace-nowrap">
-                      {formatNumber(inSum)}
-                    </span>
-                    <span className="text-right text-[#ff3b30] md:text-[#c92a2a] dark:text-[#ff6961] md:dark:text-[#ff8787] font-medium whitespace-nowrap">
-                      {formatNumber(outSum)}
-                    </span>
-                    <span className="text-right font-bold text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7] whitespace-nowrap">
-                      {formatNumber(endingBalance)}
-                    </span>
-                  </div>
-                ))}
+                {effectiveScope === 'ALL' && groupNames.length > 1
+                  ? groupNames.map((grpName) => {
+                      const items = aggRows.filter(
+                        (r) => ((r.account.group ?? '').trim() || '기타') === grpName,
+                      );
+                      if (items.length === 0) return null;
+                      const gIn = items.reduce((s, r) => s + r.inSum, 0);
+                      const gOut = items.reduce((s, r) => s + r.outSum, 0);
+                      const gBal = items.reduce((s, r) => s + r.endingBalance, 0);
+                      const dotColor = getGroupColorClass(grpName, groupNames);
+                      return (
+                        <Fragment key={grpName}>
+                          <div className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 md:px-4 py-1.5 bg-[#f2f2f7]/75 md:bg-[#f7f7f5]/80 dark:bg-[#252528] text-[11px] font-semibold text-[#636366] md:text-[#787774] dark:text-[#aeaeb2] tabular-nums">
+                            <span className="flex items-center gap-1.5 truncate">
+                              <span className={`w-2 h-2 rounded-xs shrink-0 ${dotColor}`} />
+                              <span className="truncate">{grpName}</span>
+                            </span>
+                            <span className="text-right text-[#007aff]/80 md:text-[#1c7ed6]/80 dark:text-[#74c0fc]/80 whitespace-nowrap">
+                              {formatNumber(gIn)}
+                            </span>
+                            <span className="text-right text-[#ff3b30]/80 md:text-[#c92a2a]/80 dark:text-[#ff8787]/80 whitespace-nowrap">
+                              {formatNumber(gOut)}
+                            </span>
+                            <span className="text-right whitespace-nowrap">
+                              {formatNumber(gBal)}
+                            </span>
+                          </div>
+                          {items.map(({ account, inSum, outSum, endingBalance }) => (
+                            <div
+                              key={account.code}
+                              className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 md:px-4 py-3 items-center tabular-nums"
+                            >
+                              <span className="font-semibold text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7] truncate pl-1">
+                                <span className="font-mono text-[#8e8e93] dark:text-[#98989d] mr-1">
+                                  {account.code}
+                                </span>
+                                {account.name}
+                              </span>
+                              <span className="text-right text-[#007aff] md:text-[#1c7ed6] dark:text-[#409cff] md:dark:text-[#74c0fc] font-medium whitespace-nowrap">
+                                {formatNumber(inSum)}
+                              </span>
+                              <span className="text-right text-[#ff3b30] md:text-[#c92a2a] dark:text-[#ff6961] md:dark:text-[#ff8787] font-medium whitespace-nowrap">
+                                {formatNumber(outSum)}
+                              </span>
+                              <span className="text-right font-bold text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7] whitespace-nowrap">
+                                {formatNumber(endingBalance)}
+                              </span>
+                            </div>
+                          ))}
+                        </Fragment>
+                      );
+                    })
+                  : aggRows.map(({ account, inSum, outSum, endingBalance }) => (
+                      <div
+                        key={account.code}
+                        className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 md:px-4 py-3 items-center tabular-nums"
+                      >
+                        <span className="font-semibold text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7] truncate">
+                          <span className="font-mono text-[#8e8e93] dark:text-[#98989d] mr-1">
+                            {account.code}
+                          </span>
+                          {account.name}
+                        </span>
+                        <span className="text-right text-[#007aff] md:text-[#1c7ed6] dark:text-[#409cff] md:dark:text-[#74c0fc] font-medium whitespace-nowrap">
+                          {formatNumber(inSum)}
+                        </span>
+                        <span className="text-right text-[#ff3b30] md:text-[#c92a2a] dark:text-[#ff6961] md:dark:text-[#ff8787] font-medium whitespace-nowrap">
+                          {formatNumber(outSum)}
+                        </span>
+                        <span className="text-right font-bold text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7] whitespace-nowrap">
+                          {formatNumber(endingBalance)}
+                        </span>
+                      </div>
+                    ))}
               </div>
               <div className="grid grid-cols-[minmax(74px,1.05fr)_minmax(0,0.95fr)_minmax(0,0.95fr)_minmax(0,1.2fr)] gap-x-1.5 px-3 md:px-4 py-3 bg-[#f9f9fb] md:bg-[#f7f7f5] dark:bg-[#2c2c2e]/70 md:dark:bg-[#262626] border-t border-[#d1d1d6] md:border-[#e8e8e5] dark:border-[#38383a] md:dark:border-[#2f2f2f] font-bold tabular-nums">
                 <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">합계</span>
@@ -845,6 +916,10 @@ export function StatsPage({
               <div className="space-y-2.5">
                 {aggRows.map(({ account, endingBalance }) => {
                   const pct = Math.max(0, Math.round((endingBalance / maxBalance) * 100));
+                  const barColor = getGroupColorClass(
+                    (account.group ?? '').trim() || '기타',
+                    groupNames,
+                  );
                   return (
                     <div key={account.code} className="space-y-1 text-xs">
                       <div className="flex justify-between">
@@ -857,7 +932,7 @@ export function StatsPage({
                       </div>
                       <div className="w-full h-2 rounded-full bg-[#f2f2f7] md:bg-[#efefec] dark:bg-[#2c2c2e] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-[#007aff] md:bg-[#37352f] dark:bg-[#0a84ff] md:dark:bg-[#d1d1ce] transition-all"
+                          className={`h-full rounded-full transition-all ${barColor}`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>

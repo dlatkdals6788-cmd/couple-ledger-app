@@ -127,8 +127,7 @@ function translateSupabaseError(err: unknown): Error {
 }
 
 function mapAcctMstRow(row: TbAcctMstRow): CodeMasterItem {
-  const group: AccountGroup =
-    row.acct_grp_nm === '저축 · 투자' ? '저축 · 투자' : '공동 통장';
+  const group: AccountGroup = (row.acct_grp_nm ?? '').trim() || '기타';
   return {
     code: row.acct_cd,
     name: row.acct_nm,

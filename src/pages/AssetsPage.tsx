@@ -6,11 +6,11 @@ import {
   calculateAccountMonthlySummary,
   calculateAccountYearlySummary,
   getAccountEntriesWithRunningBalance,
+  getAssetGroupNames,
 } from '../domain/calculations';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import type {
   AccountCode,
-  AccountGroup,
   CodeMasterItem,
   JournalEntry,
   OpeningBalanceItem,
@@ -32,8 +32,6 @@ interface AssetsPageProps {
 
 type AssetDetailTab = 'daily' | 'monthly' | 'yearly';
 type EntryTypeFilter = 'all' | 'deposit' | 'withdraw' | 'transfer';
-
-const GROUPS: readonly AccountGroup[] = ['공동 통장', '저축 · 투자'];
 
 /**
  * ② 자산
@@ -101,12 +99,10 @@ export function AssetsPage({
 
   const activeAccounts = visibleAccounts;
 
-  const groupNames = useMemo(() => {
-    const dynamic = activeAccounts.map((i) => i.account.group);
-    return Array.from(new Set([...GROUPS, ...dynamic])).filter((g) =>
-      activeAccounts.some((i) => i.account.group === g),
-    );
-  }, [activeAccounts]);
+  const groupNames = useMemo(
+    () => getAssetGroupNames(activeAccounts.map((i) => i.account)),
+    [activeAccounts],
+  );
 
   const effectiveCode = isDesktop
     ? selectedCode ?? visibleAccounts[0]?.account.code ?? null

@@ -410,24 +410,29 @@ export function calculateAnnualAccountMatrix(
 }
 
 /**
- * 자산 범위 필터 (통장 vs 투자 분리 조회)
+ * 자산 그룹 범위 필터 ('ALL' 또는 코드마스터/DB의 자산그룹명)
  */
-export type AssetScope = 'all' | 'bank' | 'invest';
+export type AssetScope = 'ALL' | (string & {});
 
-export function isInvestmentAccount(account: CodeMasterItem): boolean {
-  return (
-    account.code.toUpperCase() === 'F' ||
-    /투자|주식|etf|펀드|연금|코인|증권/i.test(account.name)
-  );
+export function getAssetGroupNames(codeMaster: readonly CodeMasterItem[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const acc of codeMaster) {
+    const grp = (acc.group ?? '').trim() || '기타';
+    if (!seen.has(grp)) {
+      seen.add(grp);
+      result.push(grp);
+    }
+  }
+  return result;
 }
 
 export function filterAccountsByScope(
   codeMaster: readonly CodeMasterItem[],
   scope: AssetScope,
 ): CodeMasterItem[] {
-  if (scope === 'all') return [...codeMaster];
-  if (scope === 'invest') return codeMaster.filter((a) => isInvestmentAccount(a));
-  return codeMaster.filter((a) => !isInvestmentAccount(a));
+  if (scope === 'ALL') return [...codeMaster];
+  return codeMaster.filter((a) => ((a.group ?? '').trim() || '기타') === scope);
 }
 
 export interface ScopedCashFlowMonth {
@@ -451,8 +456,8 @@ export interface ScopedAnnualCashFlowResult {
 }
 
 /**
- * 선택한 자산 범위(전체 / 통장 / 투자) 기준 1~12월 현금흐름 집계
- * - 동일 범위 내부 이체는 상쇄하고, 범위 경계를 넘나드는 이체(예: 저금통장 → 투자)는 유입/유출로 반영
+ * 선택한 자산 그룹 범위('ALL' 또는 자산그룹명) 기준 1~12월 현금흐름 집계
+ * - 동일 범위 내부 이체는 상쇄하고, 범위 경계를 넘나드는 이체(예: 공동 통장 → 저축 · 투자)는 유입/유출로 반영
  * - 미도래(거래/기초잔액 없는) 월은 hasActivity=false, endingBalance=0으로 반환
  */
 export function calculateScopedAnnualCashFlow(

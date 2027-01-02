@@ -4,7 +4,7 @@
  */
 export type AccountCode = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | (string & {});
 
-export type AccountGroup = '공동 통장' | '저축 · 투자';
+export type AccountGroup = '공동 통장' | '저축 · 투자' | (string & {});
 
 /**
  * [코드마스터] 탭 기준정보 항목 (모바일에서는 읽기 전용)

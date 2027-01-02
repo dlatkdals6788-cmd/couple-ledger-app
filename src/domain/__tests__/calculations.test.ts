@@ -18,7 +18,7 @@ import {
   evalCalcExpression,
   filterAccountsByScope,
   getAccountEntriesWithRunningBalance,
-  isInvestmentAccount,
+  getAssetGroupNames,
 } from '../calculations';
 import { generateSortKey } from '../sortKey';
 
@@ -223,16 +223,29 @@ describe('가계부 순수 계산 로직 검산', () => {
     expect(rowAApr?.yearEndBalance).toBe(5507000);
   });
 
-  it('자산 범위 분리(전체/통장/투자) 및 범위 경계 이체 현금흐름 검산', () => {
-    const investAcc = CODE_MASTER_SEED.find((c) => c.code === 'F')!;
-    const bankAcc = CODE_MASTER_SEED.find((c) => c.code === 'A')!;
-    expect(isInvestmentAccount(investAcc)).toBe(true);
-    expect(isInvestmentAccount(bankAcc)).toBe(false);
-    expect(filterAccountsByScope(CODE_MASTER_SEED, 'bank').map((a) => a.code)).not.toContain('F');
-    expect(filterAccountsByScope(CODE_MASTER_SEED, 'invest').map((a) => a.code)).toEqual(['F']);
+  it('자산그룹 동적 추출(전체/공동 통장/저축 · 투자/커스텀) 및 그룹 경계 이체 현금흐름 검산', () => {
+    expect(getAssetGroupNames(CODE_MASTER_SEED)).toEqual(['공동 통장', '저축 · 투자']);
+    expect(filterAccountsByScope(CODE_MASTER_SEED, '공동 통장').map((a) => a.code)).toEqual([
+      'A',
+      'B',
+      'C',
+      'D',
+    ]);
+    expect(filterAccountsByScope(CODE_MASTER_SEED, '저축 · 투자').map((a) => a.code)).toEqual([
+      'E',
+      'F',
+    ]);
+
+    // 커스텀 그룹도 하드코딩 없이 그대로 인식되는지 검증
+    const withCustom = [
+      ...CODE_MASTER_SEED,
+      { code: 'G', name: '외화계좌', group: '외화 · 코인', memo: '', active: true, sortOrder: 7 },
+    ];
+    expect(getAssetGroupNames(withCustom)).toEqual(['공동 통장', '저축 · 투자', '외화 · 코인']);
+    expect(filterAccountsByScope(withCustom, '외화 · 코인').map((a) => a.code)).toEqual(['G']);
 
     const entries = createSeedEntries();
-    // 1월: 저금통장(A) -> 투자(F) 500,000원 이체 추가
+    // 1월: 공동 통장(A) -> 저축 · 투자(F) 500,000원 이체 추가
     const pair = createTransferPair(
       {
         year: 2027,
@@ -241,34 +254,34 @@ describe('가계부 순수 계산 로직 검산', () => {
         fromCode: 'A',
         toCode: 'F',
         amount: 500000,
-        desc: '투자 이체 테스트',
+        desc: '그룹 간 이체 테스트',
         memo: '',
       },
-      'tr-test-inv',
-      'tg-test-inv',
+      'tr-test-grp',
+      'tg-test-grp',
     );
     const withTransfer = [...entries, ...pair];
 
-    const allFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'all');
-    const bankFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'bank');
-    const investFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'invest');
+    const allFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, 'ALL');
+    const sharedFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, '공동 통장');
+    const saveInvestFlow = calculateScopedAnnualCashFlow(withTransfer, CODE_MASTER_SEED, 2027, '저축 · 투자');
 
-    const baseAll = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'all');
-    const baseBank = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'bank');
-    const baseInvest = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'invest');
+    const baseAll = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, 'ALL');
+    const baseShared = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, '공동 통장');
+    const baseSaveInvest = calculateScopedAnnualCashFlow(entries, CODE_MASTER_SEED, 2027, '저축 · 투자');
 
     // 전체에서는 내부이체 상쇄 -> 1월 입·출금 변동 없음
     expect(allFlow.months[0].inSum).toBe(baseAll.months[0].inSum);
     expect(allFlow.months[0].outSum).toBe(baseAll.months[0].outSum);
 
-    // 통장(투자 제외)에서는 출금 +500,000 반영
-    expect(bankFlow.months[0].outSum).toBe(baseBank.months[0].outSum + 500000);
-    // 투자에서는 입금 +500,000 반영
-    expect(investFlow.months[0].inSum).toBe(baseInvest.months[0].inSum + 500000);
+    // 공동 통장에서는 출금 +500,000 반영
+    expect(sharedFlow.months[0].outSum).toBe(baseShared.months[0].outSum + 500000);
+    // 저축 · 투자에서는 입금 +500,000 반영
+    expect(saveInvestFlow.months[0].inSum).toBe(baseSaveInvest.months[0].inSum + 500000);
 
     // 미도래 월(3~12월)은 hasActivity=false, endingBalance=0
     expect(allFlow.months[2].hasActivity).toBe(false);
     expect(allFlow.months[2].endingBalance).toBe(0);
-    expect(investFlow.months[2].endingBalance).toBe(0);
+    expect(saveInvestFlow.months[2].endingBalance).toBe(0);
   });
 });

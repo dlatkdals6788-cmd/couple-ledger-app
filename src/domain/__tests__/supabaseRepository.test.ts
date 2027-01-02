@@ -346,4 +346,20 @@ describe('SupabaseRepository 표준 테이블(_MST/_DTL/_INFO) 매핑 및 CRUD �
       sortOrder: 2,
     });
   });
+
+  it('getCodeMaster: 사용자 정의 자산그룹명(acct_grp_nm)을 그대로 보존한다', async () => {
+    const { client, tables } = createMockClient();
+    tables.tb_acct_mst.push({
+      acct_cd: 'G',
+      acct_nm: '연금저축',
+      acct_grp_cd: 'PENSION',
+      acct_grp_nm: '노후 · 연금',
+      memo_txt: '',
+      use_yn: 'Y',
+      sort_no: 3,
+    });
+    const repo = new SupabaseRepository({ projectUrl: '', anonKey: '' }, client);
+    const codes = await repo.getCodeMaster();
+    expect(codes.find((c) => c.code === 'G')?.group).toBe('노후 · 연금');
+  });
 });
