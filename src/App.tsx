@@ -1030,6 +1030,9 @@ export default function App() {
   };
 
   const handleDeleteEntry = async (target: JournalEntry) => {
+    const deletedAmt = target.deposit > 0 ? target.deposit : target.withdraw;
+    const deletedSummary = `${target.year}.${pad2(target.month)}.${pad2(target.day)} ${target.desc} (${deletedAmt.toLocaleString('ko-KR')}원)`;
+
     if (!demoPreviewMode && !supabaseConfig.enabled && sheetsConfig.mode === 'sheets') {
       const targetCounterpart =
         target.transferGroupId
@@ -1044,14 +1047,14 @@ export default function App() {
       if (sheetsConfig.syncMode === 'batch_1m') {
         showToast(
           target.transferGroupId
-            ? `이체 2줄 삭제 완료 (배치 대기 ${nextQueue.length}건)`
-            : `삭제 완료 (배치 대기 ${nextQueue.length}건)`,
+            ? `삭제됨 (이체 2건): ${deletedSummary} · 배치 대기 ${nextQueue.length}건`
+            : `삭제됨: ${deletedSummary} · 배치 대기 ${nextQueue.length}건`,
         );
       } else {
         showToast(
           target.transferGroupId
-            ? '이체 2줄이 삭제되었습니다. (시트 자동 반영 중)'
-            : '내역이 삭제되었습니다. (시트 자동 반영 중)',
+            ? `삭제됨 (이체 2건): ${deletedSummary} · 시트 반영 중`
+            : `삭제됨: ${deletedSummary} · 시트 반영 중`,
         );
         void flushOutbox();
       }
@@ -1062,8 +1065,8 @@ export default function App() {
     setEntries(next);
     showToast(
       target.transferGroupId
-        ? '이체 쌍 전표 2줄을 함께 삭제했습니다.'
-        : '내역을 삭제했습니다.',
+        ? `삭제됨 (이체 2건): ${deletedSummary}`
+        : `삭제됨: ${deletedSummary}`,
     );
   };
 

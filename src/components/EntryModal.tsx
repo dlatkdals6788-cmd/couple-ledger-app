@@ -114,6 +114,7 @@ export function EntryModal({
     draft: EntryDraft;
     matches: DuplicateMatch[];
   } | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const dateInputRef = useRef<HTMLInputElement>(null);
   const dateSelectAllOnMouseUpRef = useRef(false);
@@ -135,6 +136,7 @@ export function EntryModal({
     setSubmitting(false);
     setActivePicker('none');
     setDuplicateConfirm(null);
+    setDeleteConfirmOpen(false);
 
     if (editingEntry) {
       let nextMode: EntryMode = editingEntry.deposit > 0 ? 'deposit' : 'withdraw';
@@ -224,6 +226,17 @@ export function EntryModal({
   useEffect(() => {
     if (!open || !isDesktop) return;
     const handleKey = (event: KeyboardEvent) => {
+      if (deleteConfirmOpen) {
+        if (event.key === 'Escape' || event.key === 'n' || event.key === 'N') {
+          event.preventDefault();
+          event.stopPropagation();
+          setDeleteConfirmOpen(false);
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       if (duplicateConfirm) {
         if (event.key === 'Escape' || event.key === 'n' || event.key === 'N') {
           event.preventDefault();
@@ -249,7 +262,7 @@ export function EntryModal({
     };
     window.addEventListener('keydown', handleKey, true);
     return () => window.removeEventListener('keydown', handleKey, true);
-  }, [open, isDesktop, onClose, submitting, duplicateConfirm]);
+  }, [open, isDesktop, onClose, submitting, duplicateConfirm, deleteConfirmOpen]);
 
   if (!open) return null;
 
@@ -437,6 +450,7 @@ export function EntryModal({
       await onDelete(editingEntry);
       onClose();
     } catch (err) {
+      setDeleteConfirmOpen(false);
       setErrorMsg(err instanceof Error ? err.message : '삭제 중 문제가 발생했습니다.');
       setSubmitting(false);
     }
@@ -535,6 +549,78 @@ export function EntryModal({
     </div>
   ) : null;
 
+  const editingAmount = editingEntry
+    ? editingEntry.deposit > 0
+      ? editingEntry.deposit
+      : editingEntry.withdraw
+    : 0;
+  const editingAccountLabel = editingEntry
+    ? editingEntry.transferGroupId && counterpartEntry
+      ? editingEntry.withdraw > 0
+        ? `${accountNameMap.get(editingEntry.code) ?? editingEntry.code} → ${accountNameMap.get(counterpartEntry.code) ?? counterpartEntry.code}`
+        : `${accountNameMap.get(counterpartEntry.code) ?? counterpartEntry.code} → ${accountNameMap.get(editingEntry.code) ?? editingEntry.code}`
+      : accountNameMap.get(editingEntry.code) ?? editingEntry.code
+    : '';
+
+  const deleteDialog =
+    deleteConfirmOpen && editingEntry ? (
+      <div
+        className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-5"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="삭제 확인"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !submitting) setDeleteConfirmOpen(false);
+        }}
+      >
+        <div className="w-full max-w-sm rounded-2xl md:rounded-xl bg-white dark:bg-[#1c1c1e] md:dark:bg-[#252525] border border-[#e5e5ea] md:border-[#e3e3e0] dark:border-[#38383a] shadow-2xl p-5 space-y-4 text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold">내역 삭제 확인</h3>
+            <p className="text-xs text-[#636366] md:text-[#787774] dark:text-[#aeaeb2] leading-relaxed">
+              정말 이 내역을 삭제하시겠습니까?
+              {editingEntry.transferGroupId && counterpartEntry && (
+                <span className="block mt-0.5 text-[#c92a2a] dark:text-[#ff8787]">
+                  이체 거래는 출금·입금 2건이 함께 삭제됩니다.
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="rounded-xl md:rounded-lg bg-[#f2f2f7] md:bg-[#f7f7f5] dark:bg-[#2c2c2e] p-3 flex items-center justify-between gap-2 text-xs tabular-nums">
+            <div className="min-w-0">
+              <div className="font-semibold truncate">
+                {editingEntry.year}.{pad2(editingEntry.month)}.{pad2(editingEntry.day)} ·{' '}
+                {editingAccountLabel}
+              </div>
+              <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] truncate mt-0.5">
+                {editingEntry.desc}
+              </div>
+            </div>
+            <span className="font-bold shrink-0">{formatKrw(editingAmount)}</span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => setDeleteConfirmOpen(false)}
+              className="py-2.5 md:py-2 rounded-xl md:rounded-lg bg-[#f2f2f7] md:bg-white dark:bg-[#2c2c2e] border border-[#e5e5ea] md:border-[#e3e3e0] dark:border-[#38383a] text-xs font-semibold cursor-pointer hover:bg-[#e8e8e4] dark:hover:bg-[#3a3a3c] disabled:opacity-50"
+            >
+              취소
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleDelete()}
+              className="py-2.5 md:py-2 rounded-xl md:rounded-lg bg-[#e03131] md:bg-[#c92a2a] text-white text-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-50"
+            >
+              {submitting ? '삭제 중...' : '예, 삭제'}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
   // --------------------------------------------------------------------------
   // PC 전용: 크기 고정(700x568) 2열 노션 다이얼로그
   // --------------------------------------------------------------------------
@@ -546,10 +632,11 @@ export function EntryModal({
         aria-modal="true"
         aria-label="가계부 입력"
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget && !duplicateConfirm) onClose();
+          if (e.target === e.currentTarget && !duplicateConfirm && !deleteConfirmOpen) onClose();
         }}
       >
         {duplicateDialog}
+        {deleteDialog}
         <div className="w-[700px] max-w-[92vw] h-[568px] max-h-[90vh] bg-white dark:bg-[#202020] rounded-xl border border-[#e3e3e0] dark:border-[#333333] shadow-2xl flex flex-col overflow-visible text-[#37352f] dark:text-[#e6e6e4]">
           {/* 깔끔한 고정 상단 헤더 (거래 구분 탭은 아래 입력 영역으로 이동) */}
           <header className="px-5 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#242424] rounded-t-xl flex items-center justify-between gap-4 shrink-0">
@@ -954,7 +1041,7 @@ export function EntryModal({
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => void handleDelete()}
+                  onClick={() => setDeleteConfirmOpen(true)}
                   className="px-3.5 py-1.5 rounded-lg border border-[#f5c2c0] dark:border-[#632f2f] bg-[#fff5f5] dark:bg-[#3a1f1f] hover:bg-[#ffe3e3] dark:hover:bg-[#4a2626] text-[#c92a2a] dark:text-[#ff8787] text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
                   삭제
@@ -997,6 +1084,7 @@ export function EntryModal({
       aria-label="가계부 입력"
     >
       {duplicateDialog}
+      {deleteDialog}
       <div className="w-full h-full pt-[var(--ios-top-edge,0px)] bg-[#f2f2f7] dark:bg-[#141416] flex flex-col overflow-hidden">
         {/* 상단 헤더 */}
         <header className="bg-white dark:bg-[#1c1c1e] border-b border-[#d1d1d6] dark:border-[#2c2c2e] px-4 py-3.5 flex items-center justify-between shrink-0">
@@ -1204,7 +1292,7 @@ export function EntryModal({
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => void handleDelete()}
+                onClick={() => setDeleteConfirmOpen(true)}
                 className="flex-1 py-3.5 rounded-2xl bg-[#ff3b30] text-white font-semibold text-sm cursor-pointer disabled:opacity-50"
               >
                 삭제

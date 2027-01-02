@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { dedupeTransferDisplayEntries } from '../domain/transferDisplay';
 import type { AccountCode, CodeMasterItem, JournalEntry } from '../types/ledger';
 import { formatKrw, getDayOfWeekLong, pad2 } from '../utils/format';
 
@@ -48,6 +49,7 @@ export function DayDetailSheet({
       e.day === day &&
       (!selectedCode || e.code === selectedCode),
   );
+  const displayDayEntries = dedupeTransferDisplayEntries(dayEntries, !selectedCode);
   const extIn = selectedCode
     ? dayEntries.reduce((s, e) => s + e.deposit, 0)
     : dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.deposit, 0);
@@ -90,12 +92,12 @@ export function DayDetailSheet({
 
         {/* 일자 거래 목록 (최대 6줄까지 바로 보이고, 7줄 이상부터 내부 스크롤) */}
         <div className="max-h-[348px] overflow-y-auto divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e]">
-          {dayEntries.length === 0 ? (
+          {displayDayEntries.length === 0 ? (
             <div className="py-12 text-center text-xs text-[#8e8e93] dark:text-[#98989d]">
               이 날짜에 기록된 내역이 없습니다.
             </div>
           ) : (
-            dayEntries.map((entry) => {
+            displayDayEntries.map((entry) => {
               const isIn = entry.deposit > 0;
               const amt = isIn ? entry.deposit : entry.withdraw;
               const accName = accountMap.get(entry.code)?.name ?? entry.code;

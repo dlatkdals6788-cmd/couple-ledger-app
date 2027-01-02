@@ -5,6 +5,7 @@ import {
   calculateMonthlyDailySummaries,
   calculateMonthlyExternalFlow,
 } from '../domain/calculations';
+import { dedupeTransferDisplayEntries } from '../domain/transferDisplay';
 import { useIsDesktop } from '../hooks/useIsDesktop';
 import type { AccountCode, CodeMasterItem, JournalEntry } from '../types/ledger';
 import { formatKrw, formatNumber, getDayOfWeekLong, pad2 } from '../utils/format';
@@ -88,6 +89,7 @@ export function LedgerCalendarPage({
         e.day === safeDay &&
         (!selectedCode || e.code === selectedCode),
     );
+    const displayDayEntries = dedupeTransferDisplayEntries(dayEntries, !selectedCode);
     const dayExtIn = selectedCode
       ? dayEntries.reduce((s, e) => s + e.deposit, 0)
       : dayEntries.filter((e) => !e.transferGroupId).reduce((s, e) => s + e.deposit, 0);
@@ -333,12 +335,12 @@ export function LedgerCalendarPage({
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-[#efefec] dark:divide-[#2a2a2a]">
-              {dayEntries.length === 0 ? (
+              {displayDayEntries.length === 0 ? (
                 <div className="py-16 px-4 text-center text-xs text-[#787774] dark:text-[#9b9a97]">
                   {month}월 {safeDay}일에 기록된 내역이 없습니다.
                 </div>
               ) : (
-                dayEntries.map((entry) => {
+                displayDayEntries.map((entry) => {
                   const isIn = entry.deposit > 0;
                   const amt = isIn ? entry.deposit : entry.withdraw;
                   const accName = accountMap.get(entry.code)?.name ?? entry.code;
