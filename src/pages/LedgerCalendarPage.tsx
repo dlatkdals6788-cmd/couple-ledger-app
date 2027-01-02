@@ -21,6 +21,7 @@ interface LedgerCalendarPageProps {
   onChangeAccountFilter?: (next: AccountCode | 'ALL') => void;
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onGoToday?: () => void;
   onSelectDay: (day: number) => void;
   onChangeDay?: (day: number) => void;
   onPrevDay?: () => void;
@@ -47,6 +48,7 @@ export function LedgerCalendarPage({
   onChangeAccountFilter,
   onPrevMonth,
   onNextMonth,
+  onGoToday,
   onSelectDay,
   onChangeDay,
   onPrevDay,
@@ -144,6 +146,15 @@ export function LedgerCalendarPage({
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
+              {onGoToday && (
+                <button
+                  type="button"
+                  onClick={onGoToday}
+                  className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
+                >
+                  오늘
+                </button>
+              )}
             </div>
           }
           right={
@@ -450,9 +461,20 @@ export function LedgerCalendarPage({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-        <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
-          {year}년 {month}월
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="w-24 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
+            {year}년 {month}월
+          </span>
+          {onGoToday && (
+            <button
+              type="button"
+              onClick={onGoToday}
+              className="px-2 py-0.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[11px] font-semibold text-[#007aff] dark:text-[#0a84ff] cursor-pointer whitespace-nowrap"
+            >
+              오늘
+            </button>
+          )}
+        </div>
         <button
           type="button"
           aria-label="다음 달"

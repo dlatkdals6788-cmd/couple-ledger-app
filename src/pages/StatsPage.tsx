@@ -5,6 +5,7 @@ import {
   CashFlowDashboard,
   getGroupColorClass,
 } from '../components/CashFlowCharts';
+import { MobileMonthlyPlanEditor } from '../components/MobileMonthlyPlanEditor';
 import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import {
   calculateAnnualAccountMatrix,
@@ -16,6 +17,7 @@ import {
   type AssetScope,
 } from '../domain/calculations';
 import { groupMobilePlanItems, isPlanItemActiveForYm } from '../domain/planUtils';
+import type { SupabaseRepository } from '../repositories/SupabaseRepository';
 import type {
   CodeMasterItem,
   JournalEntry,
@@ -39,16 +41,22 @@ interface StatsPageProps {
   pcPlans: readonly PcMonthlySettlementPlan[];
   planItemMasters?: readonly PlanItemMaster[];
   codeDetails?: readonly CodeDetailItem[];
+  supabaseRepository?: SupabaseRepository | null;
   onPrevMonth: () => void;
   onNextMonth: () => void;
   onPrevYear?: () => void;
   onNextYear?: () => void;
+  onGoCurrentMonth?: () => void;
+  onGoCurrentYear?: () => void;
   onSelectMonth?: (nextMonth: number) => void;
+  onRefreshLedger?: () => Promise<void>;
+  onMobileOverlayChange?: (closeFn: (() => void) | null) => void;
   onNotify?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
 type StatsTab = 'flow' | 'agg' | 'annual' | 'plan';
 type AnnualViewMode = 'balance' | 'in' | 'out' | 'detail';
+type PlanSubMode = 'view' | 'edit';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value);
@@ -61,6 +69,7 @@ function escapeCsvCell(value: string | number): string {
 /**
  * ③ 통계
  * - PC · 모바일 공통: 현금흐름 | 집계표 | 연간 표 (1~12월) | 월 정산
+ * - 모바일 월 정산: 조회 | 입력(상민/은지 + 계산기 키패드 + 세부 계산기)
  * - 자산그룹 동적 필터: 전체 + 코드마스터/DB의 자산그룹명
  */
 export function StatsPage({
@@ -72,16 +81,22 @@ export function StatsPage({
   pcPlans,
   planItemMasters = [],
   codeDetails = [],
+  supabaseRepository = null,
   onPrevMonth,
   onNextMonth,
   onPrevYear,
   onNextYear,
+  onGoCurrentMonth,
+  onGoCurrentYear,
   onSelectMonth,
+  onRefreshLedger,
+  onMobileOverlayChange,
   onNotify,
 }: StatsPageProps) {
   const [tab, setTab] = useState<StatsTab>('flow');
   const [scope, setScope] = useState<AssetScope>('ALL');
   const [annualMode, setAnnualMode] = useState<AnnualViewMode>('balance');
+  const [planSubMode, setPlanSubMode] = useState<PlanSubMode>('view');
 
   const allAggRaw = useMemo(
     () => calculateStatsAggregation(entries, codeMaster, year, month, openingBalances),
@@ -308,6 +323,15 @@ export function StatsPage({
             >
               <ChevronRight className="w-4 h-4" />
             </button>
+            {(isAnnual ? onGoCurrentYear : onGoCurrentMonth) && (
+              <button
+                type="button"
+                onClick={isAnnual ? onGoCurrentYear : onGoCurrentMonth}
+                className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
+              >
+                {isAnnual ? '올해' : '이번 달'}
+              </button>
+            )}
           </div>
         }
         right={
@@ -413,9 +437,20 @@ export function StatsPage({
         >
           <ChevronLeft className="w-5 h-5" />
         </button>
-        <span className="w-28 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
-          {isAnnual ? `${year}년` : `${year}년 ${month}월`}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="w-24 text-center text-base font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
+            {isAnnual ? `${year}년` : `${year}년 ${month}월`}
+          </span>
+          {(isAnnual ? onGoCurrentYear : onGoCurrentMonth) && (
+            <button
+              type="button"
+              onClick={isAnnual ? onGoCurrentYear : onGoCurrentMonth}
+              className="px-2 py-0.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[11px] font-semibold text-[#007aff] dark:text-[#0a84ff] cursor-pointer whitespace-nowrap"
+            >
+              {isAnnual ? '올해' : '이번 달'}
+            </button>
+          )}
+        </div>
         <button
           type="button"
           aria-label={isAnnual ? '다음 연도' : '다음 달'}
@@ -944,109 +979,150 @@ export function StatsPage({
           </div>
         ) : (
           <div className="space-y-3 md:space-y-4">
-            <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
-              {(
-                [
-                  ['상민 월 정산', planView.sangmin],
-                  ['은지 월 정산', planView.eunji],
-                ] as const
-              ).map(([title, ownerData]) => {
-                const { items, hasSaved, remaining } = ownerData;
-                const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
-                const groups = hasGroups ? groupMobilePlanItems(items) : [];
-                return (
-                  <div
-                    key={title}
-                    className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs flex flex-col"
-                  >
-                    <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
-                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
-                    </div>
-                    {items.length === 0 ? (
-                      <div className="flex-1 min-h-[120px]" />
-                    ) : hasGroups ? (
-                      <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
-                        {groups.map((grp) => (
-                          <div key={grp.groupCode}>
-                            <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
-                              <span>{grp.groupName}</span>
-                              <span
-                                className={`tabular-nums min-w-[3rem] text-right ${
-                                  grp.subtotal >= 0
-                                    ? 'text-[#007aff] dark:text-[#409cff]'
-                                    : 'text-[#636366] dark:text-[#aeaeb2]'
-                                }`}
-                              >
-                                {hasSaved ? formatNumber(grp.subtotal) : ''}
-                              </span>
-                            </div>
-                            <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
-                              {grp.items.map((item, idx) => (
-                                <div
-                                  key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
-                                  className="px-4 py-2 flex justify-between items-center"
-                                >
-                                  <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
-                                    {item.label}
-                                  </span>
-                                  <span
-                                    className={`tabular-nums font-medium min-w-[3rem] text-right ${
-                                      item.amount >= 0
-                                        ? 'text-[#007aff] dark:text-[#409cff]'
-                                        : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                                    }`}
-                                  >
-                                    {hasSaved ? formatNumber(item.amount) : ''}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
-                        {items.map((item) => (
-                          <div
-                            key={item.label}
-                            className="px-4 py-2.5 flex justify-between items-center"
-                          >
-                            <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                              {item.label}
-                            </span>
-                            <span
-                              className={`tabular-nums font-medium min-w-[3rem] text-right ${
-                                item.amount >= 0
-                                  ? 'text-[#007aff] dark:text-[#409cff]'
-                                  : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
-                              }`}
-                            >
-                              {hasSaved ? formatNumber(item.amount) : ''}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold min-h-[42px]">
-                      <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
-                        공동통장 보낼 돈
-                      </span>
-                      <span className="tabular-nums text-[#007aff] dark:text-[#409cff] min-w-[4rem] text-right">
-                        {hasSaved ? formatKrw(remaining) : ''}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+            {/* 모바일 전용: 월 정산 조회 | 입력 전환 */}
+            <div className="md:hidden grid grid-cols-2 bg-[#e5e5ea] dark:bg-[#2c2c2e] p-0.5 rounded-xl text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setPlanSubMode('view')}
+                className={`py-1.5 rounded-[10px] cursor-pointer transition ${
+                  planSubMode === 'view'
+                    ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                    : 'text-[#636366] dark:text-[#98989d]'
+                }`}
+              >
+                조회
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlanSubMode('edit')}
+                className={`py-1.5 rounded-[10px] cursor-pointer transition ${
+                  planSubMode === 'edit'
+                    ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
+                    : 'text-[#636366] dark:text-[#98989d]'
+                }`}
+              >
+                입력 (상민 · 은지)
+              </button>
             </div>
 
-            <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none min-h-[50px]">
-              <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
-                부부 합계 공동 입금 예정
-              </span>
-              <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white min-w-[4rem] text-right">
-                {planView.hasAnySaved ? formatKrw(planView.combinedRemaining) : ''}
-              </span>
+            {planSubMode === 'edit' && (
+              <div className="md:hidden">
+                <MobileMonthlyPlanEditor
+                  repository={supabaseRepository}
+                  year={year}
+                  month={month}
+                  onRefreshLedger={onRefreshLedger ?? (async () => {})}
+                  onNotify={onNotify ?? (() => {})}
+                  onMobileOverlayChange={onMobileOverlayChange}
+                />
+              </div>
+            )}
+
+            <div className={`space-y-3 md:space-y-4 ${planSubMode === 'edit' ? 'hidden md:block' : ''}`}>
+              <div className="space-y-3 md:space-y-0 md:grid md:grid-cols-2 md:gap-4">
+                {(
+                  [
+                    ['상민 월 정산', planView.sangmin],
+                    ['은지 월 정산', planView.eunji],
+                  ] as const
+                ).map(([title, ownerData]) => {
+                  const { items, hasSaved, remaining } = ownerData;
+                  const hasGroups = items.some((it) => Boolean(it.mobileGroupName));
+                  const groups = hasGroups ? groupMobilePlanItems(items) : [];
+                  return (
+                    <div
+                      key={title}
+                      className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] overflow-hidden shadow-2xs text-xs flex flex-col"
+                    >
+                      <div className="px-4 py-2.5 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-b border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-semibold">
+                        <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">{title}</span>
+                      </div>
+                      {items.length === 0 ? (
+                        <div className="flex-1 min-h-[120px]" />
+                      ) : hasGroups ? (
+                        <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
+                          {groups.map((grp) => (
+                            <div key={grp.groupCode}>
+                              <div className="px-4 py-1.5 bg-[#f2f2f7]/70 dark:bg-[#252528] flex justify-between items-center text-[11px] font-semibold text-[#636366] dark:text-[#aeaeb2]">
+                                <span>{grp.groupName}</span>
+                                <span
+                                  className={`tabular-nums min-w-[3rem] text-right ${
+                                    grp.subtotal >= 0
+                                      ? 'text-[#007aff] dark:text-[#409cff]'
+                                      : 'text-[#636366] dark:text-[#aeaeb2]'
+                                  }`}
+                                >
+                                  {hasSaved ? formatNumber(grp.subtotal) : ''}
+                                </span>
+                              </div>
+                              <div className="divide-y divide-[#f2f2f7] dark:divide-[#2c2c2e]/60">
+                                {grp.items.map((item, idx) => (
+                                  <div
+                                    key={`${grp.groupCode}-${item.itemCode ?? item.label}-${idx}`}
+                                    className="px-4 py-2 flex justify-between items-center"
+                                  >
+                                    <span className="text-[#1c1c1e] dark:text-[#f2f2f7] pl-1">
+                                      {item.label}
+                                    </span>
+                                    <span
+                                      className={`tabular-nums font-medium min-w-[3rem] text-right ${
+                                        item.amount >= 0
+                                          ? 'text-[#007aff] dark:text-[#409cff]'
+                                          : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                      }`}
+                                    >
+                                      {hasSaved ? formatNumber(item.amount) : ''}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] flex-1">
+                          {items.map((item) => (
+                            <div
+                              key={item.label}
+                              className="px-4 py-2.5 flex justify-between items-center"
+                            >
+                              <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                                {item.label}
+                              </span>
+                              <span
+                                className={`tabular-nums font-medium min-w-[3rem] text-right ${
+                                  item.amount >= 0
+                                    ? 'text-[#007aff] dark:text-[#409cff]'
+                                    : 'text-[#3a3a3c] dark:text-[#d1d1d6]'
+                                }`}
+                              >
+                                {hasSaved ? formatNumber(item.amount) : ''}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="px-4 py-3 bg-[#f9f9fb] dark:bg-[#2c2c2e]/70 border-t border-[#e5e5ea] dark:border-[#2c2c2e] flex justify-between items-center font-bold min-h-[42px]">
+                        <span className="text-[#1c1c1e] dark:text-[#f2f2f7]">
+                          공동통장 보낼 돈
+                        </span>
+                        <span className="tabular-nums text-[#007aff] dark:text-[#409cff] min-w-[4rem] text-right">
+                          {hasSaved ? formatKrw(remaining) : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-2xl md:rounded-lg bg-white md:bg-[#f7f7f5] dark:bg-[#1c1c1e] md:dark:bg-[#202020] border-2 md:border border-[#007aff] md:border-[#e3e3e0] dark:border-[#0a84ff] md:dark:border-[#333333] px-4 py-3.5 flex justify-between items-center text-sm font-bold shadow-2xs md:shadow-none min-h-[50px]">
+                <span className="text-[#1c1c1e] md:text-[#37352f] dark:text-[#f2f2f7]">
+                  부부 합계 공동 입금 예정
+                </span>
+                <span className="tabular-nums text-[#007aff] md:text-[#37352f] dark:text-[#409cff] md:dark:text-white min-w-[4rem] text-right">
+                  {planView.hasAnySaved ? formatKrw(planView.combinedRemaining) : ''}
+                </span>
+              </div>
             </div>
           </div>
         )}

@@ -271,14 +271,38 @@ export default function App() {
     [scrollToTop],
   );
 
+  const [navResetToken, setNavResetToken] = useState(0);
+  const isRemoteMode = !demoPreviewMode && (supabaseConfig.enabled || sheetsConfig.mode === 'sheets');
+
+  const getHomeDate = useCallback(() => {
+    if (isRemoteMode) {
+      const now = new Date();
+      return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
+    }
+    return { year: 2027, month: 1, day: 5 };
+  }, [isRemoteMode]);
+
+  const handleGoToday = useCallback(() => {
+    const home = getHomeDate();
+    setYear(home.year);
+    setMonth(home.month);
+    setSelectedDay(home.day);
+    setNavResetToken((t) => t + 1);
+  }, [getHomeDate]);
+
   const navigateTab = useCallback(
     (nextTab: AppTab, nextAssetCode: AccountCode | null = null, pushHistory = true) => {
       const targetAsset = nextTab === 'assets' ? nextAssetCode : null;
+      const home = getHomeDate();
       activeTabRef.current = nextTab;
       selectedAssetCodeRef.current = targetAsset;
       mobileOverlayBackRef.current = null;
 
       setActiveTab(nextTab);
+      setYear(home.year);
+      setMonth(home.month);
+      setSelectedDay(home.day);
+      setNavResetToken((t) => t + 1);
       setDaySheetOpen(false);
       setSelectedAssetCode(targetAsset);
       scrollToTop();
@@ -301,7 +325,7 @@ export default function App() {
         window.history.pushState(nextState, '', window.location.href);
       }
     },
-    [scrollToTop],
+    [scrollToTop, getHomeDate],
   );
 
   // PC 전용 브라우저 뒤로가기 제어 (빈 화면 이탈 방지 + 이전 작업 탭 복귀)
@@ -1411,6 +1435,7 @@ export default function App() {
               onChangeAccountFilter={setCalendarAccountFilter}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
+              onGoToday={handleGoToday}
               onSelectDay={(d) => {
                 setSelectedDay(d);
                 if (!isDesktop) {
@@ -1433,6 +1458,7 @@ export default function App() {
               codeMaster={codeMaster}
               entries={entries}
               openingBalances={openingBalances}
+              resetToken={navResetToken}
               onSelectAccount={handleSelectAssetAccount}
               onEditEntry={handleOpenEditModal}
               onAddNew={(accountCode) => {
@@ -1450,6 +1476,7 @@ export default function App() {
               codeMaster={codeMaster}
               onPrevYear={handlePrevYear}
               onNextYear={handleNextYear}
+              onGoCurrentYear={handleGoToday}
               onEditEntry={handleOpenEditModal}
               onNotify={showToast}
             />
@@ -1465,11 +1492,18 @@ export default function App() {
               pcPlans={pcPlans}
               planItemMasters={planItemMasters}
               codeDetails={codeDetails}
+              supabaseRepository={!demoPreviewMode ? supabaseRepository : null}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
               onPrevYear={handlePrevYear}
               onNextYear={handleNextYear}
+              onGoCurrentMonth={handleGoToday}
+              onGoCurrentYear={handleGoToday}
               onSelectMonth={(nextMonth) => setMonth(nextMonth)}
+              onRefreshLedger={async () => {
+                await loadFromRepository(activeRepository, false, { silent: true });
+              }}
+              onMobileOverlayChange={handleMobileOverlayChange}
               onNotify={showToast}
             />
           )}
@@ -1481,6 +1515,7 @@ export default function App() {
               month={month}
               onPrevMonth={handlePrevMonth}
               onNextMonth={handleNextMonth}
+              onGoCurrentMonth={handleGoToday}
               onRefreshLedger={async () => {
                 await loadFromRepository(activeRepository, false, { silent: true });
               }}

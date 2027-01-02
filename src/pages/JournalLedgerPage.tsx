@@ -13,6 +13,7 @@ interface JournalLedgerPageProps {
   codeMaster: readonly CodeMasterItem[];
   onPrevYear: () => void;
   onNextYear: () => void;
+  onGoCurrentYear?: () => void;
   onEditEntry: (entry: JournalEntry) => void;
   onNotify: (msg: string, kind?: 'ok' | 'err') => void;
 }
@@ -32,6 +33,7 @@ export function JournalLedgerPage({
   codeMaster,
   onPrevYear,
   onNextYear,
+  onGoCurrentYear,
   onEditEntry,
   onNotify,
 }: JournalLedgerPageProps) {
@@ -193,6 +195,18 @@ export function JournalLedgerPage({
             >
               <ChevronRight className="w-4 h-4" />
             </button>
+            {onGoCurrentYear && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAllYears(false);
+                  onGoCurrentYear();
+                }}
+                className="ml-0.5 px-2 py-1 rounded-lg text-[11px] font-semibold text-[#007aff] dark:text-[#0a84ff] hover:bg-white/70 dark:hover:bg-[#3a3a3c] cursor-pointer whitespace-nowrap"
+              >
+                올해
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -446,6 +460,18 @@ export function JournalLedgerPage({
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
+              {onGoCurrentYear && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAllYears(false);
+                    onGoCurrentYear();
+                  }}
+                  className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
+                >
+                  올해
+                </button>
+              )}
             </div>
 
             <button

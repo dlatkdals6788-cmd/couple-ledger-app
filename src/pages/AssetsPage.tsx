@@ -28,6 +28,7 @@ interface AssetsPageProps {
   onEditEntry: (entry: JournalEntry) => void;
   onAddNew?: (accountCode: AccountCode) => void;
   onScrollReset?: () => void;
+  resetToken?: number;
 }
 
 type AssetDetailTab = 'daily' | 'monthly' | 'yearly';
@@ -48,6 +49,7 @@ export function AssetsPage({
   onSelectAccount,
   onEditEntry,
   onScrollReset,
+  resetToken = 0,
 }: AssetsPageProps) {
   const isDesktop = useIsDesktop();
   const [detailTab, setDetailTab] = useState<AssetDetailTab>('daily');
@@ -63,6 +65,12 @@ export function AssetsPage({
       setDetailTab('daily');
     }
   }, [selectedCode, isDesktop, currentYear, currentMonth]);
+
+  useEffect(() => {
+    if (resetToken <= 0) return;
+    setDetailYear(currentYear);
+    setDetailMonth(currentMonth);
+  }, [resetToken, currentYear, currentMonth]);
 
   const switchDetailTab = (next: AssetDetailTab) => {
     setDetailTab(next);
@@ -281,7 +289,7 @@ export function AssetsPage({
                   }}
                   className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
                 >
-                  이번 달
+                  {detailTab === 'monthly' ? '올해' : '이번 달'}
                 </button>
               </div>
             ) : undefined
@@ -815,9 +823,21 @@ export function AssetsPage({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <span className="w-28 text-center text-sm font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
-            {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="w-24 text-center text-sm font-bold tabular-nums whitespace-nowrap text-[#1c1c1e] dark:text-[#f2f2f7]">
+              {detailTab === 'monthly' ? `${detailYear}년` : `${detailYear}년 ${detailMonth}월`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDetailYear(currentYear);
+                setDetailMonth(currentMonth);
+              }}
+              className="px-2 py-0.5 rounded-full bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[11px] font-semibold text-[#007aff] dark:text-[#0a84ff] cursor-pointer whitespace-nowrap"
+            >
+              {detailTab === 'monthly' ? '올해' : '이번 달'}
+            </button>
+          </div>
           <button
             type="button"
             aria-label={detailTab === 'monthly' ? '다음 연도' : '다음 달'}

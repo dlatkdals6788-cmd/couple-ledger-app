@@ -2,19 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, ChevronLeft, ChevronRight, Copy, RefreshCw, Save } from 'lucide-react';
 import { PcHeaderKpi, PcWorkspaceHeader } from '../components/PcWorkspaceHeader';
 import { PlanCalcModal } from '../components/PlanCalcModal';
-import {
-  calculateOwnerSettlement,
-  getPreviousYearMonth,
-  isPlanItemActiveForYm,
-} from '../domain/planUtils';
-import type { SupabaseRepository, TbPlanMonInfoRow } from '../repositories/SupabaseRepository';
+import { buildDraftRowsForMonth, type DetailLite, type DraftPlanRow } from '../domain/planDraft';
+import { calculateOwnerSettlement, getPreviousYearMonth } from '../domain/planUtils';
+import type { SupabaseRepository } from '../repositories/SupabaseRepository';
 import {
   getActiveCodes,
   resolveCodeName,
   type CodeDetailItem,
   type FixedExpenseItem,
-  type PlanCalcDetail,
-  type PlanItemMaster,
 } from '../types/master';
 import { formatKrw, formatNumber } from '../utils/format';
 
@@ -24,97 +19,14 @@ interface MonthlyPlanPageProps {
   month: number;
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  onGoCurrentMonth?: () => void;
   onRefreshLedger: () => Promise<void>;
   onNotify: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
-interface DraftPlanRow {
-  rowKey: string;
-  ownerName: '상민' | '은지';
-  itemCode: string | null;
-  itemName: string;
-  signCode: 'IN' | 'OUT';
-  mobileGroupCode: string;
-  calcTypeCode: string;
-  amount: number;
-  sortOrder: number;
-}
-
-type DetailLite = Omit<PlanCalcDetail, 'id' | 'year' | 'month' | 'planItemCode'>;
-
 function parseDigits(raw: string): number {
   const digits = raw.replace(/[^0-9]/g, '');
   return digits ? Number(digits) : 0;
-}
-
-function buildDraftRowsForMonth(
-  planMasters: readonly PlanItemMaster[],
-  savedRows: readonly TbPlanMonInfoRow[],
-  year: number,
-  month: number,
-): DraftPlanRow[] {
-  const result: DraftPlanRow[] = [];
-  const usedSavedKeys = new Set<string>();
-
-  const findSaved = (master: PlanItemMaster): TbPlanMonInfoRow | undefined => {
-    const byCode = savedRows.find((r) => r.item_cd && r.item_cd === master.itemCode);
-    if (byCode) {
-      usedSavedKeys.add(`${byCode.owner_nm}::${byCode.item_nm}`);
-      return byCode;
-    }
-    const byName = savedRows.find(
-      (r) => r.owner_nm === master.ownerName && r.item_nm.trim() === master.itemName.trim(),
-    );
-    if (byName) {
-      usedSavedKeys.add(`${byName.owner_nm}::${byName.item_nm}`);
-      return byName;
-    }
-    return undefined;
-  };
-
-  for (const owner of ['상민', '은지'] as const) {
-    const masters = planMasters
-      .filter((m) => m.ownerName === owner)
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.itemCode.localeCompare(b.itemCode));
-
-    for (const master of masters) {
-      const saved = findSaved(master);
-      const isVisible = isPlanItemActiveForYm(master, year, month) || Boolean(saved);
-      if (!isVisible) continue;
-      result.push({
-        rowKey: master.itemCode,
-        ownerName: owner,
-        itemCode: master.itemCode,
-        itemName: master.itemName,
-        signCode: master.signCode,
-        mobileGroupCode: master.mobileGroupCode,
-        calcTypeCode: master.calcTypeCode || 'NONE',
-        amount: saved ? Math.max(0, Math.round(Number(saved.plan_amt) || 0)) : 0,
-        sortOrder: master.sortOrder,
-      });
-    }
-
-    // 기준정보에 아직 연결되지 않은 기존 시트/레거시 월정산 행도 누락 없이 유지
-    const legacyRows = savedRows
-      .filter((r) => r.owner_nm === owner && !usedSavedKeys.has(`${r.owner_nm}::${r.item_nm}`))
-      .sort((a, b) => a.sort_no - b.sort_no);
-
-    for (const leg of legacyRows) {
-      result.push({
-        rowKey: `legacy::${owner}::${leg.item_nm}`,
-        ownerName: owner,
-        itemCode: leg.item_cd ?? null,
-        itemName: leg.item_nm,
-        signCode: leg.sign_cd === 'IN' ? 'IN' : 'OUT',
-        mobileGroupCode: leg.sign_cd === 'IN' ? 'INCOME' : 'CARD',
-        calcTypeCode: 'NONE',
-        amount: Math.max(0, Math.round(Number(leg.plan_amt) || 0)),
-        sortOrder: 900 + (Number(leg.sort_no) || 0),
-      });
-    }
-  }
-
-  return result;
 }
 
 /**
@@ -128,6 +40,7 @@ export function MonthlyPlanPage({
   month,
   onPrevMonth,
   onNextMonth,
+  onGoCurrentMonth,
   onRefreshLedger,
   onNotify,
 }: MonthlyPlanPageProps) {
@@ -521,6 +434,15 @@ export function MonthlyPlanPage({
             >
               <ChevronRight className="w-4 h-4" />
             </button>
+            {onGoCurrentMonth && (
+              <button
+                type="button"
+                onClick={onGoCurrentMonth}
+                className="ml-0.5 px-2 py-1 rounded text-[11px] font-medium text-[#5a5854] dark:text-[#b8b8b5] hover:bg-[#efefec] dark:hover:bg-[#2f2f2f] cursor-pointer whitespace-nowrap"
+              >
+                이번 달
+              </button>
+            )}
           </div>
         }
         right={
