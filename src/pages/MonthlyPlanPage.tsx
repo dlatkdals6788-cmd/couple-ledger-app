@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, ChevronLeft, ChevronRight, Copy, RefreshCw, Save } from 'lucide-react';
 import { PlanCalcModal } from '../components/PlanCalcModal';
 import {
@@ -141,6 +141,7 @@ export function MonthlyPlanPage({
   const [dirty, setDirty] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [modalRowKey, setModalRowKey] = useState<string | null>(null);
+  const amountInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const loadMonthData = useCallback(async () => {
     if (!repository) return;
@@ -399,7 +400,8 @@ export function MonthlyPlanPage({
                 const detailCount = row.itemCode
                   ? (calcDetailsMap[row.itemCode]?.length ?? 0)
                   : 0;
-                const isFixedPopup = row.calcTypeCode === 'FIXED_POPUP';
+                const usesCalculator = Boolean(row.itemCode && row.calcTypeCode !== 'NONE');
+                const orderedKeys = [...sangminRows, ...eunjiRows].map((r) => r.rowKey);
                 return (
                   <tr key={row.rowKey} className="hover:bg-[#fafaf8] dark:hover:bg-[#252525]">
                     <td className="py-2 pl-4 pr-2">
@@ -423,24 +425,39 @@ export function MonthlyPlanPage({
                     </td>
                     <td className="py-2 px-2">
                       <input
+                        ref={(node) => {
+                          amountInputRefs.current[row.rowKey] = node;
+                        }}
                         type="text"
                         inputMode="numeric"
                         aria-label={`${row.ownerName} ${row.itemName} 금액`}
                         value={row.amount === 0 ? '' : formatNumber(row.amount)}
                         placeholder="0"
                         onChange={(e) => handleAmountChange(row.rowKey, parseDigits(e.target.value))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            const curIdx = orderedKeys.indexOf(row.rowKey);
+                            const nextKey = orderedKeys[curIdx + 1];
+                            if (nextKey) {
+                              const nextEl = amountInputRefs.current[nextKey];
+                              nextEl?.focus();
+                              nextEl?.select();
+                            }
+                          }
+                        }}
                         className="w-full px-2 py-1 rounded border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-right tabular-nums text-xs outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
                       />
                     </td>
                     <td className="py-2 pl-2 pr-4 text-right">
-                      {row.itemCode ? (
+                      {usesCalculator ? (
                         <button
                           type="button"
                           onClick={() => setModalRowKey(row.rowKey)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#e3e3e0] dark:border-[#383838] bg-[#f7f7f5] dark:bg-[#2b2b2b] hover:bg-[#efefec] dark:hover:bg-[#333333] text-[11px] font-medium text-[#37352f] dark:text-[#e6e6e4] whitespace-nowrap cursor-pointer"
                         >
                           <Calculator className="w-3 h-3 opacity-70" />
-                          <span>{isFixedPopup ? '고정지출 계산기' : '계산기'}</span>
+                          <span>계산기</span>
                           {detailCount > 0 && (
                             <span className="text-[10px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
                               ({detailCount})
@@ -448,12 +465,7 @@ export function MonthlyPlanPage({
                           )}
                         </button>
                       ) : (
-                        <span
-                          className="text-[10px] text-[#a09f9b]"
-                          title="기준정보 항목 코드와 연결되지 않은 기존 데이터입니다."
-                        >
-                          미연결
-                        </span>
+                        <span className="text-[11px] text-[#b4b4b0]">-</span>
                       )}
                     </td>
                   </tr>
@@ -481,15 +493,16 @@ export function MonthlyPlanPage({
 
   return (
     <div className="p-4 md:p-6 space-y-5 text-[#37352f] dark:text-[#e6e6e4]">
-      {/* 상단 헤더 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">월정산</h1>
-            <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
-              공동통장 입금 전 상민·은지 월 정산을 입력하면 모바일 통계(읽기 전용)에 즉시 반영됩니다.
-            </p>
-          </div>
+      {/* 상단 헤더 (연월 이동 바를 제목 아래 줄로 정렬) */}
+      <div className="border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-4 space-y-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">월정산</h1>
+          <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
+            공동통장 입금 전 상민·은지 월 정산을 입력하면 모바일 통계(읽기 전용)에 즉시 반영됩니다. (Enter: 다음 항목 이동)
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] px-1 py-0.5">
             <button
               type="button"
@@ -499,7 +512,7 @@ export function MonthlyPlanPage({
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-2 text-xs font-semibold tabular-nums whitespace-nowrap">
+            <span className="px-2.5 text-xs font-semibold tabular-nums whitespace-nowrap">
               {year}년 {month}월
             </span>
             <button
@@ -511,42 +524,42 @@ export function MonthlyPlanPage({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={loading || copyingPrev}
-            onClick={() => void handleCopyPrevMonth()}
-            className="px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <Copy className="w-3.5 h-3.5 opacity-75" />
-            {copyingPrev ? '불러오는 중...' : '전월 전체 불러오기'}
-          </button>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void loadMonthData()}
-            className="px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${loading ? 'animate-spin' : ''}`} />
-            새로고침
-          </button>
-          <button
-            type="button"
-            disabled={saving || loading}
-            onClick={() => void handleSave()}
-            className="px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {dirty && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-[#f59f00]"
-                aria-label="저장되지 않은 변경 사항"
-              />
-            )}
-            <Save className="w-3.5 h-3.5" />
-            {saving ? '저장 중...' : '저장'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={loading || copyingPrev}
+              onClick={() => void handleCopyPrevMonth()}
+              className="px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Copy className="w-3.5 h-3.5 opacity-75" />
+              {copyingPrev ? '불러오는 중...' : '전월 전체 불러오기'}
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadMonthData()}
+              className="px-2.5 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 opacity-75 ${loading ? 'animate-spin' : ''}`} />
+              새로고침
+            </button>
+            <button
+              type="button"
+              disabled={saving || loading}
+              onClick={() => void handleSave()}
+              className="px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {dirty && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-[#f59f00]"
+                  aria-label="저장되지 않은 변경 사항"
+                />
+              )}
+              <Save className="w-3.5 h-3.5" />
+              {saving ? '저장 중...' : '저장'}
+            </button>
+          </div>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseSupabaseShareLink } from '../../utils/supabaseConfig';
+import { buildSupabaseShareLink, parseSupabaseShareLink } from '../../utils/supabaseConfig';
 
-describe('parseSupabaseShareLink 카톡 공유 링크 파싱 검증', () => {
+describe('parseSupabaseShareLink 카톡 공유 링크 · PC 즐겨찾기 파싱 검증', () => {
   it('정상 공유 링크 URL에서 Project URL과 Anon Key를 추출한다', () => {
     const url =
       'https://example.github.io/couple-ledger-app/?sbUrl=https%3A%2F%2Fdemo.supabase.co&sbKey=sb_publishable_1234567890';
@@ -9,6 +9,36 @@ describe('parseSupabaseShareLink 카톡 공유 링크 파싱 검증', () => {
       projectUrl: 'https://demo.supabase.co',
       anonKey: 'sb_publishable_1234567890',
     });
+  });
+
+  it('PC 즐겨찾기 링크에 sbEmail이 있으면 함께 추출한다 (비밀번호 미포함)', () => {
+    const url =
+      'https://example.github.io/couple-ledger-app/?sbUrl=https%3A%2F%2Fdemo.supabase.co&sbKey=sb_publishable_1234567890&sbEmail=user%40example.com';
+    expect(parseSupabaseShareLink(url)).toEqual({
+      projectUrl: 'https://demo.supabase.co',
+      anonKey: 'sb_publishable_1234567890',
+      userEmail: 'user@example.com',
+    });
+  });
+
+  it('buildSupabaseShareLink: email 전달 시에만 sbEmail을 포함한다', () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      location: { origin: 'https://example.github.io', pathname: '/couple-ledger-app/' },
+    };
+    try {
+      const spouseUrl = buildSupabaseShareLink('https://demo.supabase.co', 'sb_publishable_1234567890');
+      expect(spouseUrl).not.toContain('sbEmail=');
+
+      const bookmarkUrl = buildSupabaseShareLink(
+        'https://demo.supabase.co',
+        'sb_publishable_1234567890',
+        'user@example.com',
+      );
+      expect(bookmarkUrl).toContain('sbEmail=user%40example.com');
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 
   it('앞뒤 한국어 안내 문구가 섞인 카톡 메시지에서도 링크를 추출한다', () => {

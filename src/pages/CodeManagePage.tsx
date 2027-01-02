@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import type { SupabaseRepository } from '../repositories/SupabaseRepository';
 import type { CodeDetailItem, CodeGroupItem } from '../types/master';
+import { handleEnterFocusNext } from '../utils/formKeyboard';
 
 interface CodeManagePageProps {
   repository: SupabaseRepository | null;
@@ -402,11 +403,17 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
 
       {/* 그룹 편집 패널 */}
       {groupDraft && (
-        <div className="rounded-lg border border-[#007aff] bg-white dark:bg-[#1c1c1e] p-4 space-y-3">
-          <div className="flex items-center justify-between border-b border-[#e5e5ea] dark:border-[#2c2c2e] pb-2">
-            <span className="text-sm font-semibold">
-              {groupIsNew ? '새 코드 그룹 등록' : `코드 그룹 설정 (${groupDraft.groupCode})`}
-            </span>
+        <div
+          onKeyDown={(e) => handleEnterFocusNext(e, e.currentTarget)}
+          className="rounded-lg border border-[#37352f] dark:border-[#e6e6e4] bg-white dark:bg-[#202020] p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold">
+                {groupIsNew ? '새 코드 그룹 등록' : `코드 그룹 설정 (${groupDraft.groupCode})`}
+              </span>
+              <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+            </div>
             <button
               type="button"
               onClick={() => setGroupDraft(null)}
@@ -527,9 +534,10 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
               </button>
               <button
                 type="button"
+                data-enter-save="true"
                 disabled={saving}
                 onClick={() => void handleSaveGroup()}
-                className="px-4 py-1.5 rounded bg-[#007aff] dark:bg-[#0a84ff] text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                className="px-4 py-1.5 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
                 저장
@@ -541,13 +549,19 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
 
       {/* 상세 코드 편집 패널 */}
       {detailDraft && selectedGroup && (
-        <div className="rounded-lg border border-[#1c1c1e] dark:border-[#f2f2f7] bg-white dark:bg-[#1c1c1e] p-4 space-y-3">
-          <div className="flex items-center justify-between border-b border-[#e5e5ea] dark:border-[#2c2c2e] pb-2">
-            <span className="text-sm font-semibold">
-              {detailIsNew
-                ? `[${selectedGroup.groupCode}] 새 상세 코드 등록`
-                : `[${selectedGroup.groupCode} / ${detailDraft.code}] 수정`}
-            </span>
+        <div
+          onKeyDown={(e) => handleEnterFocusNext(e, e.currentTarget)}
+          className="rounded-lg border border-[#37352f] dark:border-[#e6e6e4] bg-white dark:bg-[#202020] p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between border-b border-[#e8e8e5] dark:border-[#2f2f2f] pb-2">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold">
+                {detailIsNew
+                  ? `[${selectedGroup.groupCode}] 새 상세 코드 등록`
+                  : `[${selectedGroup.groupCode} / ${detailDraft.code}] 수정`}
+              </span>
+              <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+            </div>
             <button
               type="button"
               onClick={() => setDetailDraft(null)}
@@ -672,9 +686,10 @@ export function CodeManagePage({ repository, onNotify }: CodeManagePageProps) {
             </button>
             <button
               type="button"
+              data-enter-save="true"
               disabled={saving}
               onClick={() => void handleSaveDetail()}
-              className="px-4 py-1.5 rounded bg-[#007aff] dark:bg-[#0a84ff] text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              className="px-4 py-1.5 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               저장

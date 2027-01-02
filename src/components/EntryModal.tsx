@@ -16,6 +16,7 @@ import {
   sanitizeDateDigits,
 } from '../utils/dateInput';
 import { formatInputDateLabel, formatKrw, formatNumber, pad2 } from '../utils/format';
+import { focusAfterEnter } from '../utils/formKeyboard';
 import { AccountSelect } from './AccountSelect';
 
 interface EntryModalProps {
@@ -59,8 +60,11 @@ const CALC_KEYS: readonly { label: string; kind: 'op' | 'num' | 'eq' | 'back' | 
 
 /**
  * ⑤ 가계부 입력 모달 (신규/수정/삭제의 유일한 창구)
- * - PC(768px 이상): 크기 고정(700x540) 2열 노션 다이얼로그 · YYYYMMDD 숫자 입력 + 미니 달력 · 키보드 금액 입력 · 커스텀 통장 드롭다운
- * - 모바일(768px 미만): iOS 스타일 풀스크린 시트 · 자동 키패드 팝업 제거(필요 시 금액/날짜 탭)
+ * - PC(768px 이상): 크기 고정(700x568) 2열 노션 다이얼로그
+ *   - 입금/출금/이체 버튼을 우측 입력 폼 상단으로 이동
+ *   - Enter 순차 이동: 날짜 -> 금액 -> 통장(이체 시 보내는->받는) -> 내용 -> 비고 -> 저장
+ *   - Ctrl+Enter 즉시 저장 / Esc 닫기
+ *   - 이체 시 중복 통장 선택 방지
  */
 export function EntryModal({
   open,
@@ -96,8 +100,14 @@ export function EntryModal({
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const amountInputRef = useRef<HTMLInputElement>(null);
   const dateInputRef = useRef<HTMLInputElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
+  const singleAccountRef = useRef<HTMLButtonElement>(null);
+  const fromAccountRef = useRef<HTMLButtonElement>(null);
+  const toAccountRef = useRef<HTMLButtonElement>(null);
+  const descInputRef = useRef<HTMLInputElement>(null);
+  const memoInputRef = useRef<HTMLInputElement>(null);
+  const saveBtnRef = useRef<HTMLButtonElement>(null);
 
   const isEdit = Boolean(editingEntry);
 
@@ -105,7 +115,6 @@ export function EntryModal({
     if (!open) return;
     setErrorMsg('');
     setSubmitting(false);
-    // PC/모바일 모두 열릴 때 하단 키패드가 자동으로 튀어나오지 않도록 기본 닫힘
     setActivePicker('none');
 
     if (editingEntry) {
@@ -155,7 +164,9 @@ export function EntryModal({
           : fallbackCode;
       const initialFrom = enabledCodes[0]?.code ?? codeMaster[0]?.code ?? 'A';
       const initialTo =
-        enabledCodes[1]?.code ?? enabledCodes[0]?.code ?? codeMaster[1]?.code ?? initialFrom;
+        enabledCodes.find((c) => c.code !== initialFrom)?.code ??
+        codeMaster.find((c) => c.code !== initialFrom)?.code ??
+        initialFrom;
 
       setCalcExpr('');
       setPcAmountText('');
@@ -176,7 +187,7 @@ export function EntryModal({
     codeMaster,
   ]);
 
-  // PC 신규 등록 시 금액 입력칸에 바로 포커스
+  // PC 신규 등록 시 금액 입력칸에 포커스 (날짜는 이미 기본 선택됨)
   useEffect(() => {
     if (!open || !isDesktop || editingEntry) return;
     const timer = window.setTimeout(() => {
@@ -185,17 +196,22 @@ export function EntryModal({
     return () => window.clearTimeout(timer);
   }, [open, isDesktop, editingEntry]);
 
-  // PC 모달 ESC 닫기
+  // PC 모달 ESC 닫기 + Ctrl+Enter 즉시 저장
+  const submitRef = useRef<() => Promise<void>>(async () => {});
+
   useEffect(() => {
     if (!open || !isDesktop) return;
-    const handleEsc = (event: KeyboardEvent) => {
+    const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
+      } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !submitting) {
+        event.preventDefault();
+        void submitRef.current();
       }
     };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
-  }, [open, isDesktop, onClose]);
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, isDesktop, onClose, submitting]);
 
   if (!open) return null;
 
@@ -204,6 +220,15 @@ export function EntryModal({
   );
   const pcAmountInfo = formatPcAmountInput(pcAmountText);
   const evaluatedAmount = isDesktop ? pcAmountInfo.evaluated : evalCalcExpression(calcExpr);
+
+  const switchMode = (nextMode: EntryMode) => {
+    setMode(nextMode);
+    setErrorMsg('');
+    if (nextMode === 'transfer' && fromCode === toCode) {
+      const alt = activeCodes.find((c) => c.code !== fromCode);
+      if (alt) setToCode(alt.code);
+    }
+  };
 
   const applyDate = (nextYear: number, nextMonth: number, nextDay: number) => {
     setYear(nextYear);
@@ -316,7 +341,11 @@ export function EntryModal({
     }
     if (!desc.trim()) {
       setErrorMsg('내용을 입력해 주세요.');
-      setActivePicker('none');
+      if (isDesktop) {
+        descInputRef.current?.focus();
+      } else {
+        setActivePicker('none');
+      }
       return;
     }
     if (mode === 'transfer' && fromCode === toCode) {
@@ -352,6 +381,8 @@ export function EntryModal({
     }
   };
 
+  submitRef.current = handleSubmit;
+
   const handleDelete = async () => {
     if (!editingEntry) return;
     setSubmitting(true);
@@ -364,10 +395,14 @@ export function EntryModal({
     }
   };
 
-  const handleInputEnter = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing && !submitting) {
+  const focusOnEnter = (
+    event: ReactKeyboardEvent<HTMLInputElement>,
+    nextFocus: () => void,
+  ) => {
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      void handleSubmit();
+      event.stopPropagation();
+      nextFocus();
     }
   };
 
@@ -377,7 +412,7 @@ export function EntryModal({
   const trailingCells = 42 - (firstDow + daysInPickerMonth);
 
   // --------------------------------------------------------------------------
-  // PC 전용: 크기 고정(700x540) 2열 노션 다이얼로그
+  // PC 전용: 크기 고정(700x568) 2열 노션 다이얼로그
   // --------------------------------------------------------------------------
   if (isDesktop) {
     return (
@@ -390,40 +425,14 @@ export function EntryModal({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="w-[700px] max-w-[92vw] h-[540px] max-h-[90vh] bg-white dark:bg-[#202020] rounded-xl border border-[#e3e3e0] dark:border-[#333333] shadow-2xl flex flex-col overflow-visible text-[#37352f] dark:text-[#e6e6e4]">
-          {/* 고정 상단 헤더 */}
+        <div className="w-[700px] max-w-[92vw] h-[568px] max-h-[90vh] bg-white dark:bg-[#202020] rounded-xl border border-[#e3e3e0] dark:border-[#333333] shadow-2xl flex flex-col overflow-visible text-[#37352f] dark:text-[#e6e6e4]">
+          {/* 깔끔한 고정 상단 헤더 (거래 구분 탭은 아래 입력 영역으로 이동) */}
           <header className="px-5 py-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#242424] rounded-t-xl flex items-center justify-between gap-4 shrink-0">
             <div className="flex items-center gap-2">
               <h2 className="text-[15px] font-semibold tracking-tight">가계부 입력</h2>
               <span className="px-1.5 py-0.5 rounded bg-[#efefec] dark:bg-[#333333] text-[10px] font-medium text-[#787774] dark:text-[#9b9a97]">
                 {isEdit ? '수정' : '신규'}
               </span>
-            </div>
-
-            <div className="grid grid-cols-3 bg-[#efefec] dark:bg-[#2f2f2f] p-0.5 rounded-lg text-xs font-medium w-52">
-              {(
-                [
-                  ['deposit', '입금'],
-                  ['withdraw', '출금'],
-                  ['transfer', '이체'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => {
-                    setMode(value);
-                    setErrorMsg('');
-                  }}
-                  className={`py-1 rounded-md transition cursor-pointer ${
-                    mode === value
-                      ? 'bg-white dark:bg-[#424242] text-[#37352f] dark:text-white font-semibold shadow-2xs'
-                      : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
             </div>
 
             <button
@@ -465,7 +474,7 @@ export function EntryModal({
                 value={dateText}
                 placeholder="예: 20270101"
                 onChange={(e) => handleDateTextChange(e.target.value)}
-                onKeyDown={handleInputEnter}
+                onKeyDown={(e) => focusOnEnter(e, () => focusAfterEnter(amountInputRef.current))}
                 className={`w-full px-3 py-2 rounded-lg border font-mono text-sm font-semibold tabular-nums tracking-wider bg-white dark:bg-[#2a2a2a] outline-none transition ${
                   dateText.length === 8 && !parsedDateText
                     ? 'border-[#e03131] focus:ring-1 focus:ring-[#e03131]/30'
@@ -579,9 +588,38 @@ export function EntryModal({
               </div>
             </div>
 
-            {/* 우측: 키보드 입력 폼 (숫자 키패드 없음) */}
+            {/* 우측: 거래 구분 + 키보드 입력 폼 (숫자 키패드 없음) */}
             <div className="p-5 flex flex-col justify-between overflow-visible">
-              <div className="space-y-4">
+              <div className="space-y-3.5">
+                {/* 거래 구분 (헤더에서 입력 영역 상단으로 이동) */}
+                <div>
+                  <div className="text-[11px] font-medium text-[#787774] dark:text-[#9b9a97] mb-1">
+                    거래 구분
+                  </div>
+                  <div className="grid grid-cols-3 bg-[#efefec] dark:bg-[#2f2f2f] p-0.5 rounded-lg text-xs font-medium">
+                    {(
+                      [
+                        ['deposit', '입금'],
+                        ['withdraw', '출금'],
+                        ['transfer', '이체'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => switchMode(value)}
+                        className={`py-1.5 rounded-md transition cursor-pointer ${
+                          mode === value
+                            ? 'bg-white dark:bg-[#424242] text-[#37352f] dark:text-white font-semibold shadow-2xs'
+                            : 'text-[#787774] dark:text-[#9b9a97] hover:text-[#37352f] dark:hover:text-[#e6e6e4]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* 금액 (키보드 전용 + 간단 수식 지원) */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
@@ -605,8 +643,21 @@ export function EntryModal({
                       placeholder="0"
                       onChange={(e) => handlePcAmountChange(e.target.value)}
                       onBlur={handlePcAmountBlur}
-                      onKeyDown={handleInputEnter}
-                      className={`w-full pl-3 pr-9 py-2.5 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-right text-xl font-bold tabular-nums outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97] transition ${
+                      onKeyDown={(e) =>
+                        focusOnEnter(e, () => {
+                          if (pcAmountInfo.isExpression) {
+                            setPcAmountText(
+                              pcAmountInfo.evaluated > 0 ? formatNumber(pcAmountInfo.evaluated) : '',
+                            );
+                          }
+                          focusAfterEnter(
+                            mode === 'transfer'
+                              ? fromAccountRef.current
+                              : singleAccountRef.current,
+                          );
+                        })
+                      }
+                      className={`w-full pl-3 pr-9 py-2 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-right text-xl font-bold tabular-nums outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97] transition ${
                         mode === 'deposit'
                           ? 'text-[#1c7ed6] dark:text-[#74c0fc]'
                           : mode === 'withdraw'
@@ -618,22 +669,25 @@ export function EntryModal({
                       원
                     </span>
                   </div>
-                  <div className="h-4 mt-1 text-right text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
+                  <div className="h-4 mt-0.5 text-right text-[11px] text-[#787774] dark:text-[#9b9a97] tabular-nums">
                     {pcAmountInfo.isExpression ? `= ${formatKrw(pcAmountInfo.evaluated)}` : ''}
                   </div>
                 </div>
 
-                {/* 통장 선택 (커스텀 노션 드롭다운) */}
+                {/* 통장 선택 (커스텀 노션 드롭다운 · 중복 선택 방지) */}
                 {mode === 'transfer' ? (
                   <div className="grid grid-cols-[1fr_auto_1fr] gap-2 items-end">
                     <AccountSelect
                       label="보내는 통장"
+                      buttonRef={fromAccountRef}
                       value={fromCode}
                       options={activeCodes}
+                      disabledCodes={[toCode]}
                       onChange={(next) => {
                         setFromCode(next);
                         setErrorMsg('');
                       }}
+                      onEnterAdvance={() => focusAfterEnter(toAccountRef.current)}
                     />
                     <button
                       type="button"
@@ -650,24 +704,29 @@ export function EntryModal({
                     </button>
                     <AccountSelect
                       label="받는 통장"
+                      buttonRef={toAccountRef}
                       value={toCode}
                       options={activeCodes}
+                      disabledCodes={[fromCode]}
                       align="right"
                       onChange={(next) => {
                         setToCode(next);
                         setErrorMsg('');
                       }}
+                      onEnterAdvance={() => focusAfterEnter(descInputRef.current)}
                     />
                   </div>
                 ) : (
                   <AccountSelect
                     label="자산(통장)"
+                    buttonRef={singleAccountRef}
                     value={code}
                     options={activeCodes}
                     onChange={(next) => {
                       setCode(next);
                       setErrorMsg('');
                     }}
+                    onEnterAdvance={() => focusAfterEnter(descInputRef.current)}
                   />
                 )}
 
@@ -680,6 +739,7 @@ export function EntryModal({
                     내용
                   </label>
                   <input
+                    ref={descInputRef}
                     id="pc-entry-desc"
                     type="text"
                     value={desc}
@@ -688,7 +748,7 @@ export function EntryModal({
                       setDesc(e.target.value);
                       setErrorMsg('');
                     }}
-                    onKeyDown={handleInputEnter}
+                    onKeyDown={(e) => focusOnEnter(e, () => focusAfterEnter(memoInputRef.current))}
                     className="w-full px-3 py-2 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-[13px] outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
                   />
                 </div>
@@ -702,19 +762,20 @@ export function EntryModal({
                     비고
                   </label>
                   <input
+                    ref={memoInputRef}
                     id="pc-entry-memo"
                     type="text"
                     value={memo}
                     placeholder="선택 입력"
                     onChange={(e) => setMemo(e.target.value)}
-                    onKeyDown={handleInputEnter}
+                    onKeyDown={(e) => focusOnEnter(e, () => focusAfterEnter(saveBtnRef.current))}
                     className="w-full px-3 py-2 rounded-lg border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#2a2a2a] text-[13px] outline-none focus:border-[#37352f] dark:focus:border-[#9b9a97]"
                   />
                 </div>
               </div>
 
-              {/* 고정 높이 피드백 영역 (에러·안내로 팝업 크기가 흔들리지 않도록) */}
-              <div className="h-9 flex items-center mt-2">
+              {/* 고정 높이 피드백 영역 */}
+              <div className="h-8 flex items-center mt-2">
                 {errorMsg ? (
                   <div className="w-full rounded-md bg-[#fff5f5] dark:bg-[#3a1f1f] border border-[#f5c2c0] dark:border-[#632f2f] px-3 py-1.5 text-xs font-medium text-[#c92a2a] dark:text-[#ff8787] truncate">
                     {errorMsg}
@@ -741,7 +802,7 @@ export function EntryModal({
                   삭제
                 </button>
               )}
-              <span className="text-[11px] text-[#9b9a97]">Enter 저장 · Esc 닫기</span>
+              <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장 · Esc 닫기</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -753,10 +814,11 @@ export function EntryModal({
                 닫기
               </button>
               <button
+                ref={saveBtnRef}
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSubmit()}
-                className="px-4 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="px-4 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold cursor-pointer disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-[#37352f] dark:focus:ring-[#e6e6e4]"
               >
                 {submitting ? '저장 중...' : '저장'}
               </button>
@@ -768,7 +830,7 @@ export function EntryModal({
   }
 
   // --------------------------------------------------------------------------
-  // 모바일 전용: 기존 iOS 스타일 풀스크린 시트 (초기 키패드 자동 열림 없음 + 커스텀 드롭다운)
+  // 모바일 전용: 기존 iOS 스타일 풀스크린 시트
   // --------------------------------------------------------------------------
   return (
     <div
@@ -807,10 +869,7 @@ export function EntryModal({
               <button
                 key={value}
                 type="button"
-                onClick={() => {
-                  setMode(value);
-                  setErrorMsg('');
-                }}
+                onClick={() => switchMode(value)}
                 className={`py-2 rounded-[10px] transition cursor-pointer ${
                   mode === value
                     ? 'bg-white dark:bg-[#636366] text-[#1c1c1e] dark:text-white shadow-xs'
@@ -828,7 +887,7 @@ export function EntryModal({
             </div>
           )}
 
-          {/* 그룹 폼 카드 (드롭다운 팝오버가 잘리지 않도록 overflow-visible) */}
+          {/* 그룹 폼 카드 */}
           <div className="rounded-2xl bg-white dark:bg-[#1c1c1e] border border-[#e5e5ea] dark:border-[#2c2c2e] divide-y divide-[#e5e5ea] dark:divide-[#2c2c2e] overflow-visible shadow-2xs text-sm">
             {/* 날짜 행 */}
             <button
@@ -885,7 +944,7 @@ export function EntryModal({
               </div>
             </button>
 
-            {/* 자산(통장) — 커스텀 AccountSelect */}
+            {/* 자산(통장) — 커스텀 AccountSelect + 중복 선택 방지 */}
             {mode === 'transfer' ? (
               <>
                 <div className="px-4 py-2.5 flex items-center justify-between gap-3">
@@ -898,6 +957,7 @@ export function EntryModal({
                     ariaLabel="보내는 통장"
                     value={fromCode}
                     options={activeCodes}
+                    disabledCodes={[toCode]}
                     onChange={(next) => {
                       setFromCode(next);
                       setErrorMsg('');
@@ -917,6 +977,7 @@ export function EntryModal({
                     ariaLabel="받는 통장"
                     value={toCode}
                     options={activeCodes}
+                    disabledCodes={[fromCode]}
                     onChange={(next) => {
                       setToCode(next);
                       setErrorMsg('');

@@ -1,4 +1,4 @@
-export const APP_VERSION = '2027.01.02-1';
+export const APP_VERSION = '2027.01.02-2';
 
 export interface SavedSupabaseConnection {
   enabled: boolean;
@@ -98,11 +98,11 @@ export function clearSupabaseConnection(): void {
 }
 
 /**
- * 카톡 공유 메시지나 URL/쿼리 문자열에서 Supabase 공개 연결 정보(sbUrl, sbKey) 추출
+ * 카톡 공유 메시지나 PC 즐겨찾기 URL에서 Supabase 연결 정보(sbUrl, sbKey, 선택 sbEmail) 추출
  */
 export function parseSupabaseShareLink(
   raw: string,
-): { projectUrl: string; anonKey: string } | null {
+): { projectUrl: string; anonKey: string; userEmail?: string } | null {
   const input = String(raw || '').trim();
   if (!input) return null;
 
@@ -112,7 +112,8 @@ export function parseSupabaseShareLink(
   if (urlMatch) {
     try {
       const parsed = new URL(urlMatch[0]);
-      queryString = parsed.search || (parsed.hash.includes('sbUrl=') ? parsed.hash.replace(/^#/, '?') : '');
+      queryString =
+        parsed.search || (parsed.hash.includes('sbUrl=') ? parsed.hash.replace(/^#/, '?') : '');
     } catch {
       return null;
     }
@@ -123,28 +124,35 @@ export function parseSupabaseShareLink(
   }
 
   if (!queryString) return null;
-  const params = new URLSearchParams(queryString.startsWith('?') ? queryString.slice(1) : queryString);
+  const params = new URLSearchParams(
+    queryString.startsWith('?') ? queryString.slice(1) : queryString,
+  );
   const sbUrl = params.get('sbUrl')?.trim() ?? '';
   const sbKey = params.get('sbKey')?.trim() ?? '';
+  const sbEmail = params.get('sbEmail')?.trim() ?? '';
 
   if (!sbUrl.startsWith('https://') || sbKey.length < 10) return null;
-  return { projectUrl: sbUrl, anonKey: sbKey };
+  return sbEmail
+    ? { projectUrl: sbUrl, anonKey: sbKey, userEmail: sbEmail }
+    : { projectUrl: sbUrl, anonKey: sbKey };
 }
 
 /**
- * 배우자 공유 링크(?sbUrl=...&sbKey=...)에서 공개 연결 정보만 추출합니다.
+ * 배우자 공유 링크 / PC 즐겨찾기 링크(?sbUrl=...&sbKey=...&sbEmail=...)에서 연결 정보 추출
  * - iOS 사파리(홈 화면 추가 전)에서는 홈 화면에 추가할 때 URL이 유지되도록 쿼리를 지우지 않습니다.
- * - 보안을 위해 이메일·비밀번호는 절대 링크에 포함하지 않습니다.
+ * - 보안을 위해 비밀번호는 절대 링크에 포함하지 않습니다.
  */
 export function consumeSharedSupabaseFromQuery(): {
   projectUrl: string;
   anonKey: string;
+  userEmail?: string;
   preservedForIosHomeScreen: boolean;
 } | null {
   try {
     const searchParams = new URLSearchParams(window.location.search);
     let sbUrl = searchParams.get('sbUrl')?.trim() ?? '';
     let sbKey = searchParams.get('sbKey')?.trim() ?? '';
+    let sbEmail = searchParams.get('sbEmail')?.trim() ?? '';
     let source: 'search' | 'hash' = 'search';
 
     if ((!sbUrl || !sbKey) && window.location.hash.includes('sbUrl=')) {
@@ -153,6 +161,7 @@ export function consumeSharedSupabaseFromQuery(): {
       const hashParams = new URLSearchParams(hashQuery);
       sbUrl = hashParams.get('sbUrl')?.trim() ?? '';
       sbKey = hashParams.get('sbKey')?.trim() ?? '';
+      sbEmail = hashParams.get('sbEmail')?.trim() ?? '';
       source = 'hash';
     }
 
@@ -164,6 +173,7 @@ export function consumeSharedSupabaseFromQuery(): {
       if (source === 'search') {
         searchParams.delete('sbUrl');
         searchParams.delete('sbKey');
+        searchParams.delete('sbEmail');
         const cleanQuery = searchParams.toString();
         const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
         window.history.replaceState(null, '', nextUrl);
@@ -176,6 +186,7 @@ export function consumeSharedSupabaseFromQuery(): {
     return {
       projectUrl: sbUrl,
       anonKey: sbKey,
+      userEmail: sbEmail || undefined,
       preservedForIosHomeScreen: keepInUrl,
     };
   } catch {
@@ -183,11 +194,18 @@ export function consumeSharedSupabaseFromQuery(): {
   }
 }
 
-export function buildSupabaseShareLink(projectUrl: string, anonKey: string): string {
+export function buildSupabaseShareLink(
+  projectUrl: string,
+  anonKey: string,
+  email?: string,
+): string {
   const base = `${window.location.origin}${window.location.pathname}`;
   const params = new URLSearchParams({
     sbUrl: projectUrl.trim(),
     sbKey: anonKey.trim(),
   });
+  if (email && email.trim()) {
+    params.set('sbEmail', email.trim());
+  }
   return `${base}?${params.toString()}`;
 }

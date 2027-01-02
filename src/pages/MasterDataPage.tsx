@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Save } from 'lucide-react';
+import { Lock, Plus, RefreshCw, Save, Unlock } from 'lucide-react';
 import type { SupabaseRepository } from '../repositories/SupabaseRepository';
 import type { AccountGroup, CodeMasterItem, OpeningBalanceItem } from '../types/ledger';
 import {
@@ -9,6 +9,7 @@ import {
   type FixedExpenseItem,
   type PlanItemMaster,
 } from '../types/master';
+import { handleEnterFocusNext } from '../utils/formKeyboard';
 import { formatNumber, pad2 } from '../utils/format';
 
 interface MasterDataPageProps {
@@ -23,10 +24,10 @@ type MasterTab = 'account' | 'opening' | 'planItem' | 'fixedItem';
 
 /**
  * PC 전용 기준정보 관리 화면 (독립 마스터 테이블 4종 + 공통코드 드롭다운 참조)
- * - 통장 · 자산 (tb_account)
- * - 기초잔액 (tb_opening)
- * - 월정산 항목 (tb_plan_item_master) — 모바일 통계 노출 구분/유효기간/계산기 연결
- * - 고정지출 계산기 항목 (tb_fixed_expense_item)
+ * - 통장 · 자산 (TB_ACCT_MST)
+ * - 기초잔액 (TB_ACCT_OPEN_INFO — 기본 읽기 전용 잠금)
+ * - 월정산 항목 (TB_PLAN_ITEM_MST — 모바일 통계 노출 구분/유효기간/계산기 사용 여부)
+ * - 고정지출 기본 항목 (TB_FIXED_EXP_MST)
  */
 export function MasterDataPage({
   repository,
@@ -35,7 +36,8 @@ export function MasterDataPage({
   onRefreshLedger,
   onNotify,
 }: MasterDataPageProps) {
-  const [subTab, setSubTab] = useState<MasterTab>('planItem');
+  const [subTab, setSubTab] = useState<MasterTab>('account');
+  const [openingUnlocked, setOpeningUnlocked] = useState(false);
   const [codeDetails, setCodeDetails] = useState<CodeDetailItem[]>([]);
   const [planItems, setPlanItems] = useState<PlanItemMaster[]>([]);
   const [fixedItems, setFixedItems] = useState<FixedExpenseItem[]>([]);
@@ -202,28 +204,28 @@ export function MasterDataPage({
     }
   };
 
-  const TABS: Array<{ key: MasterTab; label: string; table: string }> = [
-    { key: 'account', label: '통장 · 자산', table: 'TB_ACCT_MST' },
-    { key: 'opening', label: '기초잔액', table: 'TB_ACCT_OPEN_INFO' },
-    { key: 'planItem', label: '월정산 항목', table: 'TB_PLAN_ITEM_MST' },
-    { key: 'fixedItem', label: '고정지출 항목', table: 'TB_FIXED_EXP_MST' },
+  const TABS: Array<{ key: MasterTab; label: string; table: string; count: number; desc: string }> = [
+    { key: 'account', label: '통장 · 자산', table: 'TB_ACCT_MST', count: codeMaster.length, desc: '계좌 코드·그룹·사용 여부' },
+    { key: 'opening', label: '기초잔액', table: 'TB_ACCT_OPEN_INFO', count: openingBalances.length, desc: '최초 기준 금액 (기본 잠금)' },
+    { key: 'planItem', label: '월정산 항목', table: 'TB_PLAN_ITEM_MST', count: planItems.length, desc: '상민·은지 항목·계산기 사용' },
+    { key: 'fixedItem', label: '고정지출 항목', table: 'TB_FIXED_EXP_MST', count: fixedItems.length, desc: '계산기 기본 불러오기 항목' },
   ];
 
   return (
-    <div className="p-5 space-y-4 text-xs">
+    <div className="p-5 space-y-4 text-xs text-[#37352f] dark:text-[#e6e6e4]">
       {/* 상단 제목 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#d1d1d6] dark:border-[#38383a]">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e8e8e5] dark:border-[#2f2f2f]">
         <div>
-          <h2 className="text-base font-bold text-[#1c1c1e] dark:text-[#f2f2f7]">기준정보 관리</h2>
-          <p className="text-xs text-[#636366] dark:text-[#98989d] mt-0.5">
-            통장·기초잔액·월정산 항목(모바일 통계 노출 구분 포함)·고정지출 계산기 항목을 테이블별로 관리합니다.
+          <h2 className="text-lg font-bold tracking-tight">기준정보 관리</h2>
+          <p className="text-xs text-[#787774] dark:text-[#9b9a97] mt-0.5">
+            통장·기초잔액·월정산 항목·고정지출 기본 항목을 카드별로 선택해 관리합니다. (사용 N 전환 시 과거 내역은 유지됩니다)
           </p>
         </div>
         <button
           type="button"
           disabled={loading}
           onClick={() => void Promise.all([loadMasters(), onRefreshLedger()])}
-          className="px-3 py-1.5 rounded-md border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          className="px-3 py-1.5 rounded-md border border-[#e3e3e0] dark:border-[#383838] bg-white dark:bg-[#202020] hover:bg-[#efefec] dark:hover:bg-[#2c2c2c] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           새로고침
@@ -231,13 +233,13 @@ export function MasterDataPage({
       </div>
 
       {loadError && (
-        <div className="rounded-lg border border-[#ff3b30]/40 bg-[#fff5f5] dark:bg-[#ff453a]/10 px-4 py-3 text-[#c93400] dark:text-[#ff6961]">
+        <div className="rounded-lg border border-[#f5c2c0] bg-[#fff5f5] dark:bg-[#3a1f1f] px-4 py-3 text-[#c92a2a] dark:text-[#ff8787]">
           {loadError}
         </div>
       )}
 
-      {/* 하위 탭 */}
-      <div className="flex flex-wrap gap-1.5">
+      {/* 카드 리스트 그리드 (탭 대체) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         {TABS.map((t) => {
           const active = subTab === t.key;
           return (
@@ -246,18 +248,35 @@ export function MasterDataPage({
               type="button"
               onClick={() => {
                 setSubTab(t.key);
+                if (t.key !== 'opening') setOpeningUnlocked(false);
                 setAccountDraft(null);
                 setOpeningDraft(null);
                 setPlanDraft(null);
                 setFixedDraft(null);
               }}
-              className={`px-3 py-1.5 rounded-md border font-medium cursor-pointer ${
+              className={`p-3.5 rounded-lg border text-left transition cursor-pointer ${
                 active
-                  ? 'border-[#007aff] bg-[#e5f1ff] dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff]'
-                  : 'border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] text-[#636366] dark:text-[#98989d]'
+                  ? 'border-[#37352f] dark:border-[#e6e6e4] bg-[#f7f7f5] dark:bg-[#262626]'
+                  : 'border-[#e8e8e5] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] hover:bg-[#f7f7f5] dark:hover:bg-[#262626]'
               }`}
             >
-              {t.label} <span className="font-mono text-[11px] opacity-75">({t.table})</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold flex items-center gap-1.5">
+                  {t.key === 'opening' && !openingUnlocked && (
+                    <Lock className="w-3 h-3 text-[#787774]" />
+                  )}
+                  {t.label}
+                </span>
+                <span className="text-[11px] font-semibold tabular-nums px-1.5 py-0.5 rounded bg-[#efefec] dark:bg-[#333333] text-[#5a5854] dark:text-[#d1d1ce]">
+                  {t.count}건
+                </span>
+              </div>
+              <div className="text-[11px] text-[#787774] dark:text-[#9b9a97] mt-1 truncate">
+                {t.desc}
+              </div>
+              <div className="text-[10px] font-mono text-[#9b9a97] mt-1.5">
+                {t.table}
+              </div>
             </button>
           );
         })}
@@ -326,8 +345,14 @@ export function MasterDataPage({
           </div>
 
           {accountDraft && (
-            <div className="rounded-lg border border-[#007aff] bg-white dark:bg-[#1c1c1e] p-4 space-y-3">
-              <div className="font-semibold text-sm">통장 저장</div>
+            <div
+              onKeyDown={(e) => handleEnterFocusNext(e, e.currentTarget)}
+              className="rounded-lg border border-[#37352f] dark:border-[#e6e6e4] bg-white dark:bg-[#202020] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sm">통장 저장</span>
+                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <input
                   type="text"
@@ -399,9 +424,10 @@ export function MasterDataPage({
                 </button>
                 <button
                   type="button"
+                  data-enter-save="true"
                   disabled={saving}
                   onClick={() => void handleSaveAccount()}
-                  className="px-4 py-1.5 rounded bg-[#007aff] text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   저장
@@ -412,28 +438,55 @@ export function MasterDataPage({
         </div>
       )}
 
-      {/* 2. 기초잔액 */}
+      {/* 2. 기초잔액 (기본 읽기 전용 잠금으로 실수 수정 방지) */}
       {subTab === 'opening' && (
         <div className="space-y-3">
-          <div className="rounded-lg border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] overflow-hidden">
-            <div className="px-4 py-2.5 bg-[#f2f2f7] dark:bg-[#2c2c2e] border-b border-[#d1d1d6] dark:border-[#38383a] flex justify-between items-center">
-              <span className="font-semibold">기초잔액 마스터 ({openingBalances.length}건)</span>
-              <button
-                type="button"
-                onClick={() =>
-                  setOpeningDraft({
-                    code: codeMaster[0]?.code ?? 'A',
-                    year: 2025,
-                    month: 10,
-                    amount: 0,
-                    note: '',
-                  })
-                }
-                className="px-2.5 py-1 rounded bg-[#007aff] text-white font-medium flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                기초잔액 추가
-              </button>
+          {!openingUnlocked && (
+            <div className="rounded-lg border border-[#e6e0d3] dark:border-[#3e424a] bg-[#f7f7f5] dark:bg-[#262626] px-4 py-3 flex items-center gap-2 text-xs text-[#5a5854] dark:text-[#b8b8b5]">
+              <Lock className="w-4 h-4 shrink-0 opacity-75" />
+              <span>
+                기초잔액은 최초 개시 시점의 기준 금액으로, 실수 수정을 막기 위해 기본 잠금 상태입니다. 꼭 수정이 필요할 때만 오른쪽 <strong>[잠금 해제]</strong>를 눌러 주세요.
+              </span>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-[#e8e8e5] dark:border-[#2f2f2f] bg-white dark:bg-[#202020] overflow-hidden">
+            <div className="px-4 py-2.5 bg-[#f7f7f5] dark:bg-[#262626] border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap justify-between items-center gap-2">
+              <span className="font-semibold flex items-center gap-1.5">
+                {openingUnlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5 opacity-70" />}
+                기초잔액 마스터 ({openingBalances.length}건)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (openingUnlocked) setOpeningDraft(null);
+                    setOpeningUnlocked((v) => !v);
+                  }}
+                  className="px-2.5 py-1 rounded border border-[#d1d1d6] dark:border-[#38383a] bg-white dark:bg-[#1c1c1e] font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  {openingUnlocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  {openingUnlocked ? '다시 잠그기' : '잠금 해제'}
+                </button>
+                {openingUnlocked && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpeningDraft({
+                        code: codeMaster[0]?.code ?? 'A',
+                        year: 2025,
+                        month: 10,
+                        amount: 0,
+                        note: '',
+                      })
+                    }
+                    className="px-2.5 py-1 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    기초잔액 추가
+                  </button>
+                )}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[520px] border-collapse">
@@ -461,20 +514,26 @@ export function MasterDataPage({
                           {formatNumber(o.amount)}
                         </td>
                         <td className="px-3 py-2 text-center space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => setOpeningDraft({ ...o, note: '' })}
-                            className="text-[#007aff] dark:text-[#409cff] font-medium cursor-pointer"
-                          >
-                            수정
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteOpening(o)}
-                            className="text-[#ff3b30] dark:text-[#ff453a] cursor-pointer"
-                          >
-                            삭제
-                          </button>
+                          {openingUnlocked ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setOpeningDraft({ ...o, note: '' })}
+                                className="text-[#37352f] dark:text-[#e6e6e4] underline underline-offset-2 font-medium cursor-pointer"
+                              >
+                                수정
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteOpening(o)}
+                                className="text-[#c92a2a] dark:text-[#ff8787] cursor-pointer"
+                              >
+                                삭제
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-[#9b9a97]">잠김</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -491,9 +550,15 @@ export function MasterDataPage({
             </div>
           </div>
 
-          {openingDraft && (
-            <div className="rounded-lg border border-[#007aff] bg-white dark:bg-[#1c1c1e] p-4 space-y-3">
-              <div className="font-semibold text-sm">기초잔액 저장</div>
+          {openingUnlocked && openingDraft && (
+            <div
+              onKeyDown={(e) => handleEnterFocusNext(e, e.currentTarget)}
+              className="rounded-lg border border-[#37352f] dark:border-[#e6e6e4] bg-white dark:bg-[#202020] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sm">기초잔액 저장</span>
+                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <select
                   value={openingDraft.code}
@@ -553,9 +618,10 @@ export function MasterDataPage({
                 </button>
                 <button
                   type="button"
+                  data-enter-save="true"
                   disabled={saving}
                   onClick={() => void handleSaveOpening()}
-                  className="px-4 py-1.5 rounded bg-[#007aff] text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   저장
@@ -607,7 +673,7 @@ export function MasterDataPage({
                     <th className="px-3 py-2 font-medium text-center">부호</th>
                     <th className="px-3 py-2 font-medium">모바일 구분</th>
                     <th className="px-3 py-2 font-medium text-center">모바일 노출</th>
-                    <th className="px-3 py-2 font-medium">계산기 유형</th>
+                    <th className="px-3 py-2 font-medium">계산기 사용</th>
                     <th className="px-3 py-2 font-medium">유효기간</th>
                     <th className="px-3 py-2 font-medium text-center">사용</th>
                     <th className="px-3 py-2 font-medium text-center">작업</th>
@@ -627,7 +693,11 @@ export function MasterDataPage({
                       </td>
                       <td className="px-3 py-2 text-center">{p.mobileVisible ? 'Y' : 'N'}</td>
                       <td className="px-3 py-2">
-                        {resolveCodeName(codeDetails, 'CALC_TYPE', p.calcTypeCode, p.calcTypeCode)}
+                        {p.calcTypeCode === 'NONE'
+                          ? '미사용'
+                          : p.calcTypeCode === 'FIXED_POPUP'
+                            ? '사용 (기본항목 연동)'
+                            : '사용'}
                       </td>
                       <td className="px-3 py-2 font-mono">
                         {p.startYm} ~ {p.endYm || '계속'}
@@ -637,14 +707,14 @@ export function MasterDataPage({
                         <button
                           type="button"
                           onClick={() => setPlanDraft({ ...p })}
-                          className="text-[#007aff] dark:text-[#409cff] font-medium cursor-pointer"
+                          className="text-[#37352f] dark:text-[#e6e6e4] underline underline-offset-2 font-medium cursor-pointer"
                         >
                           수정
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDeletePlanItem(p)}
-                          className="text-[#ff3b30] dark:text-[#ff453a] cursor-pointer"
+                          className="text-[#c92a2a] dark:text-[#ff8787] cursor-pointer"
                         >
                           삭제
                         </button>
@@ -664,8 +734,14 @@ export function MasterDataPage({
           </div>
 
           {planDraft && (
-            <div className="rounded-lg border border-[#007aff] bg-white dark:bg-[#1c1c1e] p-4 space-y-3">
-              <div className="font-semibold text-sm">월정산 항목 저장</div>
+            <div
+              onKeyDown={(e) => handleEnterFocusNext(e, e.currentTarget)}
+              className="rounded-lg border border-[#37352f] dark:border-[#e6e6e4] bg-white dark:bg-[#202020] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sm">월정산 항목 저장</span>
+                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                 <label className="space-y-1">
                   <span className="text-[#636366] dark:text-[#98989d]">항목 코드</span>
@@ -760,7 +836,7 @@ export function MasterDataPage({
                   </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[#636366] dark:text-[#98989d]">계산기 유형</span>
+                  <span className="text-[#636366] dark:text-[#98989d]">계산기 사용</span>
                   <select
                     value={planDraft.calcTypeCode}
                     onChange={(e) => setPlanDraft({ ...planDraft, calcTypeCode: e.target.value })}
@@ -768,7 +844,11 @@ export function MasterDataPage({
                   >
                     {calcTypeCodes.map((c) => (
                       <option key={c.code} value={c.code}>
-                        {c.codeName}
+                        {c.code === 'NONE'
+                          ? '미사용'
+                          : c.code === 'FIXED_POPUP'
+                            ? '사용 (기본항목 연동)'
+                            : '사용'}
                       </option>
                     ))}
                   </select>
@@ -829,9 +909,10 @@ export function MasterDataPage({
                 </button>
                 <button
                   type="button"
+                  data-enter-save="true"
                   disabled={saving}
                   onClick={() => void handleSavePlanItem()}
-                  className="px-4 py-1.5 rounded bg-[#007aff] text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   저장
@@ -930,8 +1011,14 @@ export function MasterDataPage({
           </div>
 
           {fixedDraft && (
-            <div className="rounded-lg border border-[#007aff] bg-white dark:bg-[#1c1c1e] p-4 space-y-3">
-              <div className="font-semibold text-sm">고정지출 세부 항목 저장</div>
+            <div
+              onKeyDown={(e) => handleEnterFocusNext(e, e.currentTarget)}
+              className="rounded-lg border border-[#37352f] dark:border-[#e6e6e4] bg-white dark:bg-[#202020] p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-sm">고정지출 세부 항목 저장</span>
+                <span className="text-[11px] text-[#9b9a97]">Enter 다음 칸 · Ctrl+Enter 저장</span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
                 <select
                   value={fixedDraft.planItemCode}
@@ -992,9 +1079,10 @@ export function MasterDataPage({
                 </button>
                 <button
                   type="button"
+                  data-enter-save="true"
                   disabled={saving}
                   onClick={() => void handleSaveFixedItem()}
-                  className="px-4 py-1.5 rounded bg-[#007aff] text-white font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  className="px-4 py-1.5 rounded bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   저장

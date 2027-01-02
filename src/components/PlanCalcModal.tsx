@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { calculatePlanItemSum } from '../domain/planUtils';
 import type { CodeDetailItem, FixedExpenseItem, PlanCalcDetail } from '../types/master';
+import { handleEnterFocusNext } from '../utils/formKeyboard';
 import { formatKrw, formatNumber } from '../utils/format';
 
 export type CalcDraftRow = {
@@ -60,7 +61,7 @@ export function PlanCalcModal({
   month,
   ownerName,
   itemName,
-  calcTypeCode,
+  calcTypeCode: _calcTypeCode,
   initialDetails,
   fixedCatCodes,
   fixedMasterDefaults,
@@ -72,6 +73,7 @@ export function PlanCalcModal({
   const [rows, setRows] = useState<CalcDraftRow[]>([]);
   const [loadingPrev, setLoadingPrev] = useState(false);
   const [helperMsg, setHelperMsg] = useState('');
+  const modalCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -105,8 +107,6 @@ export function PlanCalcModal({
   const total = useMemo(() => calculatePlanItemSum(rows), [rows]);
 
   if (!open) return null;
-
-  const isFixedPopup = calcTypeCode === 'FIXED_POPUP';
 
   const handleAddRow = () => {
     setRows((prev) => [
@@ -185,12 +185,16 @@ export function PlanCalcModal({
       aria-modal="true"
       aria-label={`${ownerName} ${itemName} 계산기`}
     >
-      <div className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-lg bg-white dark:bg-[#202020] border border-[#e3e3e0] dark:border-[#333333] shadow-xl text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
+      <div
+        ref={modalCardRef}
+        onKeyDown={(e) => handleEnterFocusNext(e, modalCardRef.current)}
+        className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-lg bg-white dark:bg-[#202020] border border-[#e3e3e0] dark:border-[#333333] shadow-xl text-[#37352f] dark:text-[#e6e6e4] overflow-hidden"
+      >
         {/* 헤더 */}
         <div className="px-5 py-3.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex items-center justify-between bg-[#f7f7f5] dark:bg-[#262626]">
           <div>
             <h2 className="text-sm font-semibold">
-              {ownerName} · {itemName} {isFixedPopup ? '고정지출 계산기' : '계산기'}
+              {ownerName} · {itemName} 계산기
             </h2>
             <p className="text-[11px] text-[#787774] dark:text-[#9b9a97] mt-0.5 tabular-nums">
               {year}년 {month}월 세부 내역 합산 (적용 후 상단 [저장]을 눌러야 DB에 반영됩니다)
@@ -353,6 +357,7 @@ export function PlanCalcModal({
             </button>
             <button
               type="button"
+              data-enter-save="true"
               onClick={handleApply}
               className="px-3.5 py-1.5 rounded-md bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold cursor-pointer"
             >

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import {
   calculateMonthlyDailySummaries,
@@ -44,6 +45,7 @@ export function LedgerCalendarPage({
   onEditEntry,
 }: LedgerCalendarPageProps) {
   const isDesktop = useIsDesktop();
+  const wheelLockUntilRef = useRef(0);
   const flow = calculateMonthlyExternalFlow(entries, year, month);
   const dailyMap = calculateMonthlyDailySummaries(entries, year, month);
 
@@ -76,9 +78,21 @@ export function LedgerCalendarPage({
       }
     };
 
+    const handleCalendarWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+      if (Math.abs(event.deltaY) < 15) return;
+      const now = Date.now();
+      if (now < wheelLockUntilRef.current) return;
+      wheelLockUntilRef.current = now + 320;
+      if (event.deltaY > 0) {
+        onNextMonth();
+      } else {
+        onPrevMonth();
+      }
+    };
+
     return (
       <div className="h-full flex flex-col bg-white dark:bg-[#191919] text-[#37352f] dark:text-[#e6e6e4] overflow-hidden">
-        {/* 상단 노션 헤더 바 */}
+        {/* 상단 노션 헤더 바 (중복 새 거래 입력 버튼 제거) */}
         <header className="px-6 py-3.5 border-b border-[#e8e8e5] dark:border-[#2f2f2f] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold tracking-tight">가계부</h1>
@@ -103,46 +117,40 @@ export function LedgerCalendarPage({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
+            <span className="hidden lg:inline text-[11px] text-[#9b9a97]">
+              휠 스크롤로 월 이동
+            </span>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-4 text-xs tabular-nums">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[#787774] dark:text-[#9b9a97]">입금</span>
-                <span className="font-bold text-[#1c7ed6] dark:text-[#74c0fc]">
-                  {formatNumber(flow.inSum)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[#787774] dark:text-[#9b9a97]">출금</span>
-                <span className="font-bold text-[#c92a2a] dark:text-[#ff8787]">
-                  {formatNumber(flow.outSum)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-[#787774] dark:text-[#9b9a97]">합계</span>
-                <span className="font-bold text-[#37352f] dark:text-white">
-                  {formatNumber(flow.net)}
-                </span>
-              </div>
+          <div className="flex items-center gap-4 text-xs tabular-nums">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#787774] dark:text-[#9b9a97]">입금</span>
+              <span className="font-bold text-[#1c7ed6] dark:text-[#74c0fc]">
+                {formatNumber(flow.inSum)}
+              </span>
             </div>
-
-            {onAddNew && (
-              <button
-                type="button"
-                onClick={onAddNew}
-                className="px-3 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />새 거래 입력
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#787774] dark:text-[#9b9a97]">출금</span>
+              <span className="font-bold text-[#c92a2a] dark:text-[#ff8787]">
+                {formatNumber(flow.outSum)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[#787774] dark:text-[#9b9a97]">합계</span>
+              <span className="font-bold text-[#37352f] dark:text-white">
+                {formatNumber(flow.net)}
+              </span>
+            </div>
           </div>
         </header>
 
         {/* 좌측 달력 + 우측 일자 상세 분할 */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* 달력 영역 */}
-          <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {/* 달력 영역 (마우스 휠 스크롤로 월 이동) */}
+          <div
+            onWheel={handleCalendarWheel}
+            className="flex-1 min-w-0 flex flex-col overflow-hidden"
+          >
             <div className="grid grid-cols-7 border-b border-[#e8e8e5] dark:border-[#2f2f2f] bg-[#fbfbfa] dark:bg-[#1e1e1e] shrink-0">
               {WEEK_LABELS.map((dw, idx) => (
                 <div

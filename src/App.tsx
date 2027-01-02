@@ -196,6 +196,73 @@ export default function App() {
     window.scrollTo(0, 0);
   }, []);
 
+  const navigateTab = useCallback(
+    (nextTab: AppTab, nextAssetCode: AccountCode | null = null, pushHistory = true) => {
+      setActiveTab(nextTab);
+      setDaySheetOpen(false);
+      setSelectedAssetCode(nextTab === 'assets' ? nextAssetCode : null);
+      scrollToTop();
+      if (pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
+        const curState = window.history.state as {
+          __bubuNav?: boolean;
+          tab?: AppTab;
+          assetCode?: AccountCode | null;
+        } | null;
+        const targetAsset = nextTab === 'assets' ? nextAssetCode : null;
+        if (curState?.__bubuNav && curState.tab === nextTab && (curState.assetCode ?? null) === targetAsset) {
+          return;
+        }
+        window.history.pushState(
+          { __bubuNav: true, tab: nextTab, assetCode: targetAsset },
+          '',
+          window.location.href,
+        );
+      }
+    },
+    [scrollToTop],
+  );
+
+  // 브라우저 뒤로가기 시 빈 화면으로 이탈하지 않고 직전 앱 화면으로 이동
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    const initState = window.history.state as { __bubuNav?: boolean } | null;
+    if (!initState?.__bubuNav) {
+      const baseState = { __bubuNav: true, tab: 'ledger' as AppTab, assetCode: null };
+      window.history.replaceState(baseState, '', window.location.href);
+      window.history.pushState(baseState, '', window.location.href);
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const st = event.state as {
+        __bubuNav?: boolean;
+        tab?: AppTab;
+        assetCode?: AccountCode | null;
+      } | null;
+      if (st?.__bubuNav && st.tab) {
+        setModalOpen(false);
+        setDaySheetOpen(false);
+        setActiveTab(st.tab);
+        setSelectedAssetCode(st.tab === 'assets' ? st.assetCode ?? null : null);
+        scrollToTop();
+      } else {
+        // 앱 최초 히스토리 바깥으로 나가려는 경우 빈 페이지 이탈 방지
+        window.history.pushState(
+          { __bubuNav: true, tab: 'ledger' as AppTab, assetCode: null },
+          '',
+          window.location.href,
+        );
+        setModalOpen(false);
+        setDaySheetOpen(false);
+        setActiveTab('ledger');
+        setSelectedAssetCode(null);
+        scrollToTop();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [scrollToTop]);
+
   useEffect(() => {
     scrollToTop();
   }, [activeTab, selectedAssetCode, scrollToTop]);
@@ -448,14 +515,18 @@ export default function App() {
           enabled: false,
           projectUrl: sharedSupabase.projectUrl,
           anonKey: sharedSupabase.anonKey,
+          userEmail: sharedSupabase.userEmail ?? prev.userEmail,
         };
         saveSupabaseConnection(updated);
         return updated;
       });
-      setActiveTab('settings');
+      navigateTab('settings');
       if (sharedSupabase.preservedForIosHomeScreen) {
         setIosShareLinkHint(true);
         showToast('아이폰 앱으로 쓰시려면 먼저 [공유 → 홈 화면에 추가] 후 홈 화면 앱에서 로그인해 주세요!');
+      } else if (sharedSupabase.userEmail) {
+        setIosShareLinkHint(false);
+        showToast('PC 즐겨찾기 연결 정보가 입력되었습니다. 비밀번호만 입력해 로그인하세요!');
       } else {
         setIosShareLinkHint(false);
         showToast('공유된 Supabase 연결 정보가 입력되었습니다. 이메일과 비밀번호로 로그인하세요!');
@@ -475,9 +546,9 @@ export default function App() {
       saveSheetsConnection(updated);
       return updated;
     });
-    setActiveTab('settings');
+    navigateTab('settings');
     showToast('공유된 시트 URL이 입력되었습니다. 접속 암호(PIN)를 넣고 연결하세요!');
-  }, [showToast]);
+  }, [showToast, navigateTab]);
 
   const handleApplyPastedSupabaseLink = useCallback(
     (raw: string): boolean => {
@@ -492,6 +563,7 @@ export default function App() {
           enabled: false,
           projectUrl: parsed.projectUrl,
           anonKey: parsed.anonKey,
+          userEmail: parsed.userEmail ?? prev.userEmail,
         };
         saveSupabaseConnection(updated);
         return updated;
@@ -511,6 +583,23 @@ export default function App() {
       showToast('배우자용 Supabase 연결 링크를 복사했습니다! (비밀번호 미포함)');
     } catch {
       showToast('링크 복사에 실패했습니다. URL과 키를 직접 복사해 주세요.', 'err');
+    }
+  };
+
+  const handleCopyPcBookmarkLink = async () => {
+    if (!supabaseConfig.projectUrl || !supabaseConfig.anonKey) return;
+    const bookmarkUrl = buildSupabaseShareLink(
+      supabaseConfig.projectUrl,
+      supabaseConfig.anonKey,
+      supabaseConfig.userEmail,
+    );
+    try {
+      await navigator.clipboard.writeText(bookmarkUrl);
+      showToast(
+        'PC 즐겨찾기용 빠른 로그인 링크를 복사했습니다! (비밀번호 미포함 · 주소창에 붙여넣어 즐겨찾기 하세요)',
+      );
+    } catch {
+      showToast('링크 복사에 실패했습니다.', 'err');
     }
   };
 
@@ -1030,12 +1119,7 @@ export default function App() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(key);
-                    setDaySheetOpen(false);
-                    if (key === 'assets') setSelectedAssetCode(null);
-                    scrollToTop();
-                  }}
+                  onClick={() => navigateTab(key, null)}
                   className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
                     active
                       ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
@@ -1050,11 +1134,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => {
-                setActiveTab('plan');
-                setDaySheetOpen(false);
-                scrollToTop();
-              }}
+              onClick={() => navigateTab('plan')}
               className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
                 activeTab === 'plan'
                   ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
@@ -1074,11 +1154,7 @@ export default function App() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => {
-                    setActiveTab(key);
-                    setDaySheetOpen(false);
-                    scrollToTop();
-                  }}
+                  onClick={() => navigateTab(key)}
                   className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
                     active
                       ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
@@ -1121,11 +1197,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('settings');
-              setDaySheetOpen(false);
-              scrollToTop();
-            }}
+            onClick={() => navigateTab('settings')}
             className={`w-full px-2.5 py-1.5 rounded-md flex items-center gap-2.5 text-[13px] cursor-pointer transition ${
               activeTab === 'settings'
                 ? 'bg-[#e8e8e4] dark:bg-[#2f2f2f] text-[#37352f] dark:text-white font-semibold'
@@ -1334,6 +1406,7 @@ export default function App() {
               onSyncSupabase={handleSyncSupabase}
               onDisconnectSupabase={handleDisconnectSupabase}
               onCopySupabaseShareLink={handleCopySupabaseShareLink}
+              onCopyPcBookmarkLink={handleCopyPcBookmarkLink}
               onMigrateFromSheets={handleMigrateSheetsToSupabase}
               onChangeSyncMode={handleChangeSyncMode}
               onFlushPending={() => flushOutbox({ showSuccessToast: true })}
@@ -1361,12 +1434,7 @@ export default function App() {
               <button
                 key={key}
                 type="button"
-                onClick={() => {
-                  setActiveTab(key);
-                  setDaySheetOpen(false);
-                  if (key === 'assets') setSelectedAssetCode(null);
-                  scrollToTop();
-                }}
+                onClick={() => navigateTab(key, null)}
                 className={`flex flex-col items-center gap-0.5 py-0.5 cursor-pointer ${
                   active
                     ? 'text-[#007aff] dark:text-[#0a84ff] font-semibold'

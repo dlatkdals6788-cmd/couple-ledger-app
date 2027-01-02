@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   CheckCircle2,
   ChevronRight,
   ClipboardPaste,
@@ -46,6 +47,7 @@ interface SettingsPageProps {
   onSyncSupabase: () => Promise<void>;
   onDisconnectSupabase: () => Promise<void>;
   onCopySupabaseShareLink: () => Promise<void>;
+  onCopyPcBookmarkLink?: () => Promise<void>;
   onMigrateFromSheets: () => Promise<void>;
   onChangeSyncMode: (next: SheetSyncMode) => void;
   onFlushPending: () => Promise<void>;
@@ -80,6 +82,7 @@ export function SettingsPage({
   onSyncSupabase,
   onDisconnectSupabase,
   onCopySupabaseShareLink,
+  onCopyPcBookmarkLink,
   onMigrateFromSheets,
   onChangeSyncMode,
   onFlushPending,
@@ -95,6 +98,7 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmMigrate, setConfirmMigrate] = useState(false);
 
@@ -106,6 +110,9 @@ export function SettingsPage({
   const [showSbKey, setShowSbKey] = useState(false);
   const [showSbPassword, setShowSbPassword] = useState(false);
   const [sbConnecting, setSbConnecting] = useState(false);
+  const [editConnInfo, setEditConnInfo] = useState(
+    () => !(supabaseConfig.projectUrl && supabaseConfig.anonKey),
+  );
   const [pasteLinkInput, setPasteLinkInput] = useState('');
   const [showPasteInput, setShowPasteInput] = useState(false);
   const [pasteHint, setPasteHint] = useState('');
@@ -121,7 +128,17 @@ export function SettingsPage({
     setSbKey(supabaseConfig.anonKey);
     if (supabaseConfig.userEmail) setSbEmail(supabaseConfig.userEmail);
     setSbSessionOnly(supabaseConfig.sessionOnly);
+    if (supabaseConfig.projectUrl && supabaseConfig.anonKey) {
+      setEditConnInfo(false);
+    }
   }, [supabaseConfig.projectUrl, supabaseConfig.anonKey, supabaseConfig.userEmail, supabaseConfig.sessionOnly]);
+
+  useEffect(() => {
+    if (!supabaseConfig.enabled && supabaseConfig.projectUrl && supabaseConfig.anonKey && supabaseConfig.userEmail) {
+      const timer = window.setTimeout(() => passwordInputRef.current?.focus(), 60);
+      return () => window.clearTimeout(timer);
+    }
+  }, [supabaseConfig.enabled, supabaseConfig.projectUrl, supabaseConfig.anonKey, supabaseConfig.userEmail]);
 
   useEffect(() => {
     setUrlInput(sheetsConfig.webAppUrl);
@@ -328,41 +345,59 @@ export function SettingsPage({
                 </div>
               )}
 
-              <label className="px-4 py-3 flex flex-col gap-1.5">
-                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
-                  Project URL
-                </span>
-                <input
-                  type="url"
-                  value={sbUrl}
-                  onChange={(e) => setSbUrl(e.target.value)}
-                  placeholder="https://xxxxxxxx.supabase.co"
-                  className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
-                />
-              </label>
-
-              <div className="px-4 py-3 flex flex-col gap-1.5">
-                <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
-                  Anon / Publishable Key (service_role 절대 입력 금지)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type={showSbKey ? 'text' : 'password'}
-                    value={sbKey}
-                    onChange={(e) => setSbKey(e.target.value)}
-                    placeholder="sb_publishable_... 또는 eyJ..."
-                    className="flex-1 min-w-0 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
-                  />
+              {sbUrl.trim() && sbKey.trim() && !editConnInfo ? (
+                <div className="px-4 py-2.5 flex items-center justify-between gap-2 bg-[#f9f9fb] dark:bg-[#242426]">
+                  <span className="text-[11px] font-medium text-[#248a3d] dark:text-[#57c283] flex items-center gap-1.5 min-w-0 truncate">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">DB 연결 정보 입력됨 ({sbUrl.replace(/^https:\/\//, '')})</span>
+                  </span>
                   <button
                     type="button"
-                    aria-label={showSbKey ? '키 숨기기' : '키 보기'}
-                    onClick={() => setShowSbKey((v) => !v)}
-                    className="p-2 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d] cursor-pointer shrink-0"
+                    onClick={() => setEditConnInfo(true)}
+                    className="text-[11px] font-medium text-[#007aff] dark:text-[#409cff] cursor-pointer shrink-0"
                   >
-                    {showSbKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    수정
                   </button>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <label className="px-4 py-3 flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                      Project URL
+                    </span>
+                    <input
+                      type="url"
+                      value={sbUrl}
+                      onChange={(e) => setSbUrl(e.target.value)}
+                      placeholder="https://xxxxxxxx.supabase.co"
+                      className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+                    />
+                  </label>
+
+                  <div className="px-4 py-3 flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
+                      Anon / Publishable Key (service_role 절대 입력 금지)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type={showSbKey ? 'text' : 'password'}
+                        value={sbKey}
+                        onChange={(e) => setSbKey(e.target.value)}
+                        placeholder="sb_publishable_... 또는 eyJ..."
+                        className="flex-1 min-w-0 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showSbKey ? '키 숨기기' : '키 보기'}
+                        onClick={() => setShowSbKey((v) => !v)}
+                        className="p-2 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#636366] dark:text-[#98989d] cursor-pointer shrink-0"
+                      >
+                        {showSbKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <label className="px-4 py-3 flex flex-col gap-1.5">
                 <span className="text-[11px] font-medium text-[#636366] dark:text-[#98989d]">
@@ -373,6 +408,12 @@ export function SettingsPage({
                   autoComplete="email"
                   value={sbEmail}
                   onChange={(e) => setSbEmail(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      passwordInputRef.current?.focus();
+                    }
+                  }}
                   placeholder="user@gmail.com"
                   className="w-full rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
                 />
@@ -384,11 +425,26 @@ export function SettingsPage({
                 </span>
                 <div className="flex items-center gap-1.5">
                   <input
+                    ref={passwordInputRef}
                     type={showSbPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     value={sbPassword}
                     onChange={(e) => setSbPassword(e.target.value)}
-                    placeholder="비밀번호 입력"
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        !e.nativeEvent.isComposing &&
+                        !sbConnecting &&
+                        sbUrl.trim() &&
+                        sbKey.trim() &&
+                        sbEmail.trim() &&
+                        sbPassword
+                      ) {
+                        e.preventDefault();
+                        void handleSupabaseSubmit();
+                      }
+                    }}
+                    placeholder="비밀번호 입력 (Enter로 바로 로그인)"
                     className="flex-1 min-w-0 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] px-3 py-2 text-[16px] md:text-xs text-[#1c1c1e] dark:text-[#f2f2f7] placeholder-[#aeaeb2] dark:placeholder-[#636366] outline-none"
                   />
                   <button
@@ -463,6 +519,16 @@ export function SettingsPage({
                 <Copy className="w-3.5 h-3.5" />
                 <span>배우자(와이프)용 Supabase 링크 복사</span>
               </button>
+              {onCopyPcBookmarkLink && (
+                <button
+                  type="button"
+                  onClick={() => void onCopyPcBookmarkLink()}
+                  className="hidden md:flex w-full py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#2c2c2e] text-[#37352f] dark:text-[#e6e6e4] font-semibold text-xs items-center justify-center gap-1.5 cursor-pointer hover:bg-[#e8e8e4] dark:hover:bg-[#38383a]"
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                  <span>PC 즐겨찾기용 빠른 로그인 링크 복사 (이메일 포함)</span>
+                </button>
+              )}
               {sheetsConfig.webAppUrl && (
                 !confirmMigrate ? (
                   <button
@@ -503,8 +569,9 @@ export function SettingsPage({
                 )
               )}
               <div className="text-[11px] text-[#8e8e93] dark:text-[#98989d] leading-relaxed space-y-0.5">
-                <p>※ 공유 링크에는 이메일·비밀번호가 포함되지 않습니다.</p>
-                <p>• 처음 설치: 카톡 링크를 사파리로 연 뒤 바로 [공유 → 홈 화면에 추가] → 홈 화면 앱 열어서 로그인</p>
+                <p>※ 공유·즐겨찾기 링크에는 비밀번호가 절대 포함되지 않습니다.</p>
+                <p>• PC 웹 즐겨찾기: 위 링크를 주소창에 붙여넣어 북마크해 두면 다음부터 비밀번호만 입력해 바로 로그인</p>
+                <p>• 처음 설치(아이폰): 카톡 링크를 사파리로 연 뒤 바로 [공유 → 홈 화면에 추가] → 홈 화면 앱 열어서 로그인</p>
                 <p>• 이미 앱이 있다면: 카톡 링크 복사 → 홈 화면 앱 [설정] → [복사한 링크 자동 붙여넣기]</p>
                 <p>
                   {supabaseConfig.sessionOnly

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import {
   calculateAccountBalanceUpTo,
   calculateAccountMonthlySummary,
@@ -48,7 +48,6 @@ export function AssetsPage({
   openingBalances,
   onSelectAccount,
   onEditEntry,
-  onAddNew,
   onScrollReset,
 }: AssetsPageProps) {
   const isDesktop = useIsDesktop();
@@ -398,15 +397,6 @@ export function AssetsPage({
                     </button>
                   ))}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => onAddNew?.(effectiveCode)}
-                  className="px-3 py-1.5 rounded-lg bg-[#37352f] dark:bg-[#e6e6e4] text-white dark:text-[#191919] hover:opacity-90 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  거래 입력
-                </button>
               </div>
             </header>
 
